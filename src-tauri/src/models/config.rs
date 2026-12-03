@@ -256,6 +256,63 @@ pub enum QuotesProvider {
 pub struct Notifications {
     pub late_night: LateNight,
     pub due_reminders: DueReminders,
+    /// Notification « Démarrer la journée » (heure locale).
+    #[serde(default)]
+    pub day_start: DayStart,
+    /// Rappel avant un événement horaire de l'agenda.
+    #[serde(default)]
+    pub events: EventNotifications,
+    /// Bilan quotidien des tâches encore ouvertes.
+    #[serde(default)]
+    pub reminders: ReminderDigest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DayStart {
+    pub enabled: bool,
+    pub hour: u32,
+}
+
+impl Default for DayStart {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            hour: 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EventNotifications {
+    pub enabled: bool,
+    pub minutes_before: u32,
+}
+
+impl Default for EventNotifications {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            minutes_before: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReminderDigest {
+    pub enabled: bool,
+    pub digest_hour: u32,
+}
+
+impl Default for ReminderDigest {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            digest_hour: 18,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -355,6 +412,9 @@ impl Default for Config {
                     after_hour: 23,
                 },
                 due_reminders: DueReminders { enabled: false },
+                day_start: DayStart::default(),
+                events: EventNotifications::default(),
+                reminders: ReminderDigest::default(),
             },
             end_of_day: EndOfDay {
                 enabled: true,
@@ -443,6 +503,24 @@ impl Config {
             return Err(DayaliError::schema_invalid(
                 "/notifications/lateNight/afterHour",
                 "afterHour hors 0–23",
+            ));
+        }
+        if self.notifications.day_start.hour > 23 {
+            return Err(DayaliError::schema_invalid(
+                "/notifications/dayStart/hour",
+                "hour hors 0–23",
+            ));
+        }
+        if self.notifications.events.minutes_before > 180 {
+            return Err(DayaliError::schema_invalid(
+                "/notifications/events/minutesBefore",
+                "minutesBefore hors 0–180",
+            ));
+        }
+        if self.notifications.reminders.digest_hour > 23 {
+            return Err(DayaliError::schema_invalid(
+                "/notifications/reminders/digestHour",
+                "digestHour hors 0–23",
             ));
         }
 

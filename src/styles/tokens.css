@@ -78,6 +78,32 @@
   --radius-md: 10px;
   --radius-lg: 18px;
 
+  /*
+   * Échelle typographique compacte (rem, donc elle suit la taille de texte du système).
+   * Corps 13 px, méta 12 px : la hiérarchie vient de la taille et de la couleur, pas du gras.
+   * Planchers : rien sous 12 px.
+   */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-title: 1.375rem;
+  --text-figure: 1.75rem;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+
+  /* Hauteurs de contrôles : 32 px par défaut, 28 px en dense. */
+  --control-h: 2rem;
+  --control-h-sm: 1.75rem;
+
+  /*
+   * Filet discret pour cartes et séparateurs. `--color-border` (≥ 3:1) reste réservé aux
+   * contrôles de formulaire, dont le contour doit rester identifiable (WCAG 1.4.11).
+   */
+  --color-hairline: color-mix(in srgb, var(--color-text) 14%, transparent);
+
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;

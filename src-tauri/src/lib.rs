@@ -100,6 +100,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let state = bootstrap(app.handle())?;
             app.manage(state);
@@ -130,6 +131,9 @@ pub fn run() {
             commands::calendar::calendar_feed_add,
             commands::calendar::calendar_feed_remove,
             commands::calendar::calendar_feed_refresh,
+            commands::calendar::calendar_feed_note_list,
+            commands::calendar::calendar_feed_note_save,
+            commands::calendar::calendar_feed_note_delete,
             commands::reminder::reminder_list_defs,
             commands::reminder::reminder_list_save,
             commands::reminder::reminder_list_delete,

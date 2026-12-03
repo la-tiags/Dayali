@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
+import { resolveNotificationSettings } from "../lib/notifications";
 import {
   setFollowSystemAccent,
   useFollowSystemAccent,
@@ -75,6 +76,8 @@ export function SettingsRoute() {
         onThemeChange={(theme: ThemeChoice) => void patchConfig({ appearance: { theme } })}
         onAccentColorChange={(accentColor) => void patchConfig({ appearance: { accentColor } })}
         onFollowSystemAccentChange={setFollowSystemAccent}
+        notifications={resolveNotificationSettings(config.notifications)}
+        onNotificationsChange={(patch) => void patchConfig({ notifications: patch })}
         onOpenVaultChooser={() => void openVaultChooser()}
         version={installedVersion ?? "inconnue"}
       />

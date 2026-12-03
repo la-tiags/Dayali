@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Icon } from "../../components/ui/Icon";
 import {
   addDays,
   calendarItemKey,
@@ -322,15 +323,15 @@ export function CalendarWidget({
 
       {dayIsDone ? (
         <div className={styles.dayDone}>
-          <span className={styles.dayDoneIcon} aria-hidden="true">
-            ✓
+          <span className={styles.dayDoneIcon}>
+            <Icon name="check" size={24} />
           </span>
           <p className={styles.dayDoneTitle}>C’est tout pour aujourd’hui</p>
           {remainingTasks !== null && remainingTasks > 0 ? (
             <p className={styles.dayDoneHint}>
               {remainingTasks === 1
-                ? "Il vous reste une tâche à faire, prenez ce temps pour l’avancer 😉"
-                : "Il vous reste quelques tâches à faire, prenez ce temps pour les avancer 😉"}
+                ? "Il vous reste une tâche à faire, prenez ce temps pour l’avancer"
+                : "Il vous reste quelques tâches à faire, prenez ce temps pour les avancer"}
             </p>
           ) : null}
         </div>

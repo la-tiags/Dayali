@@ -207,6 +207,21 @@ describe("CalendarScreen — création", () => {
   });
 });
 
+describe("CalendarScreen — fiche d'événement", () => {
+  it("ouvre la fiche en cliquant sur le titre dans la liste", async () => {
+    const user = userEvent.setup();
+    setup([event()]);
+    renderScreen();
+
+    expect(await screen.findByText("Réunion")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Voir « Réunion »" }));
+
+    const details = await screen.findByTestId("calendar-event-details");
+    expect(details).toHaveTextContent("Réunion");
+    expect(details).toHaveTextContent("Calendrier local du vault");
+  });
+});
+
 describe("CalendarScreen — édition et suppression", () => {
   it("modifie un événement prérempli avec le hash chargé", async () => {
     const user = userEvent.setup();
@@ -368,45 +383,46 @@ describe("CalendarScreen — vues multiples et navigation", () => {
     expect(await screen.findByText("Réunion")).toBeInTheDocument();
 
     // Boutons de vues
-    const dayTab = screen.getByRole("tab", { name: "Jour" });
-    const threeDaysTab = screen.getByRole("tab", { name: "3 jours" });
-    const weekTab = screen.getByRole("tab", { name: "Semaine" });
-    const monthTab = screen.getByRole("tab", { name: "Mois" });
-    const yearTab = screen.getByRole("tab", { name: "Année" });
-    const listTab = screen.getByRole("tab", { name: "Liste" });
+    const dayTab = screen.getByRole("button", { name: "Jour" });
+    const threeDaysTab = screen.getByRole("button", { name: "3 jours" });
+    const weekTab = screen.getByRole("button", { name: "Semaine" });
+    const monthTab = screen.getByRole("button", { name: "Mois" });
+    const yearTab = screen.getByRole("button", { name: "Année" });
+    const listTab = screen.getByRole("button", { name: "Liste" });
 
-    expect(listTab).toHaveAttribute("aria-selected", "true");
+    expect(listTab).toHaveAttribute("aria-pressed", "true");
 
     // Basculer en vue Jour
     await user.click(dayTab);
-    expect(dayTab).toHaveAttribute("aria-selected", "true");
+    expect(dayTab).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Réunion")).toBeInTheDocument();
 
     // Basculer en vue 3 jours
     await user.click(threeDaysTab);
-    expect(threeDaysTab).toHaveAttribute("aria-selected", "true");
+    expect(threeDaysTab).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Réunion")).toBeInTheDocument();
 
     // Basculer en vue Semaine
     await user.click(weekTab);
-    expect(weekTab).toHaveAttribute("aria-selected", "true");
+    expect(weekTab).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Réunion")).toBeInTheDocument();
 
     // Basculer en vue Mois
     await user.click(monthTab);
-    expect(monthTab).toHaveAttribute("aria-selected", "true");
+    expect(monthTab).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("octobre 2026")).toBeInTheDocument();
 
     // Basculer en vue Année
     await user.click(yearTab);
-    expect(yearTab).toHaveAttribute("aria-selected", "true");
+    expect(yearTab).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("2026")).toBeInTheDocument();
-    expect(screen.getByText("janvier")).toBeInTheDocument();
-    expect(screen.getByText("décembre")).toBeInTheDocument();
+    // Le mois apparaît dans sa carte et dans le résumé annuel compact.
+    expect(screen.getAllByText("janvier").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("décembre").length).toBeGreaterThanOrEqual(1);
 
     // Basculer en vue Liste
     await user.click(listTab);
-    expect(listTab).toHaveAttribute("aria-selected", "true");
+    expect(listTab).toHaveAttribute("aria-pressed", "true");
 
     // Navigation temporelle
     await user.click(screen.getByRole("button", { name: /période précédente/i }));
@@ -423,26 +439,26 @@ describe("CalendarScreen — vues multiples et navigation", () => {
     expect(await screen.findByText("Réunion")).toBeInTheDocument();
 
     // Aller en vue mois
-    await user.click(screen.getByRole("tab", { name: "Mois" }));
-    expect(screen.getByRole("tab", { name: "Mois" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Mois" }));
+    expect(screen.getByRole("button", { name: "Mois" })).toHaveAttribute("aria-pressed", "true");
 
     // Cliquer sur le bouton du jour 27
     const day27Btn = screen.getByRole("button", { name: "27" });
     await user.click(day27Btn);
 
     // Bascule en vue Jour
-    expect(screen.getByRole("tab", { name: "Jour" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Jour" })).toHaveAttribute("aria-pressed", "true");
     expect(
       screen.getAllByRole("heading", { name: /27 octobre 2026/ }).length,
     ).toBeGreaterThanOrEqual(1);
 
     // Aller en vue année
-    await user.click(screen.getByRole("tab", { name: "Année" }));
-    expect(screen.getByRole("tab", { name: "Année" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Année" }));
+    expect(screen.getByRole("button", { name: "Année" })).toHaveAttribute("aria-pressed", "true");
 
     // Cliquer sur le mois 'décembre' bascule en vue mois
     await user.click(screen.getByRole("button", { name: "décembre" }));
-    expect(screen.getByRole("tab", { name: "Mois" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Mois" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("décembre 2026")).toBeInTheDocument();
   });
 });
@@ -461,13 +477,13 @@ describe("CalendarScreen — blocs horaires posés sur la grille", () => {
     renderScreen();
 
     await screen.findByText("Réunion");
-    await user.click(screen.getByRole("tab", { name: "Semaine" }));
+    await user.click(screen.getByRole("button", { name: "Semaine" }));
 
-    const block = screen.getByRole("button", { name: "Modifier « Réunion »" });
+    const block = screen.getByRole("button", { name: "Voir « Réunion »" });
     const slot = block.parentElement;
-    // 09:00 locale = 2 h après le début de la grille (07:00) sur 16 h ; durée 1 h 30.
-    expect(slot?.style.top).toBe("12.5%");
-    expect(slot?.style.height).toBe("9.375%");
+    // 09:00 locale = 9 h après minuit sur 24 h ; durée 1 h 30.
+    expect(slot?.style.top).toBe("37.5%");
+    expect(slot?.style.height).toBe("6.25%");
     expect(slot?.style.left).toBe("0%");
     expect(slot?.style.width).toBe("100%");
   });
@@ -493,10 +509,10 @@ describe("CalendarScreen — blocs horaires posés sur la grille", () => {
     renderScreen();
 
     await screen.findByText("Réunion");
-    await user.click(screen.getByRole("tab", { name: "Semaine" }));
+    await user.click(screen.getByRole("button", { name: "Semaine" }));
 
-    const reunion = screen.getByRole("button", { name: "Modifier « Réunion »" }).parentElement;
-    const point = screen.getByRole("button", { name: "Modifier « Point »" }).parentElement;
+    const reunion = screen.getByRole("button", { name: "Voir « Réunion »" }).parentElement;
+    const point = screen.getByRole("button", { name: "Voir « Point »" }).parentElement;
     expect(reunion?.style.width).toBe("50%");
     expect(reunion?.style.left).toBe("0%");
     expect(point?.style.width).toBe("50%");
@@ -523,11 +539,15 @@ describe("CalendarScreen — blocs horaires posés sur la grille", () => {
 
     // En vue Semaine il n'y a plus de carte : le bloc ne propose que la boîte de dialogue,
     // qui devient donc le seul chemin de suppression de la grille.
-    await user.click(screen.getByRole("tab", { name: "Semaine" }));
+    await user.click(screen.getByRole("button", { name: "Semaine" }));
     const dialog = screen.getByTestId("calendar-event-dialog");
     expect(screen.queryByRole("button", { name: "Supprimer « Réunion »" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Modifier « Réunion »" }));
+    // Un clic sur le bloc ouvre d'abord la fiche ; c'est elle qui mène au formulaire d'édition.
+    await user.click(screen.getByRole("button", { name: "Voir « Réunion »" }));
+    const details = await screen.findByTestId("calendar-event-details");
+    expect(details).toHaveTextContent("Réunion");
+    await user.click(screen.getByRole("button", { name: "Modifier" }));
     await waitFor(() => expect(dialog).toHaveAttribute("open"));
 
     await user.click(screen.getByRole("button", { name: "Supprimer « Réunion »" }));

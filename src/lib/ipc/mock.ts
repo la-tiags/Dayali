@@ -8,6 +8,7 @@ import type {
   DayState,
   EventTimePoint,
   FeedAddInput,
+  FeedNote,
   FeedStatus,
   FileRef,
   LocalCalendarEvent,
@@ -79,6 +80,8 @@ export interface MockModuleData {
   readonly lists?: readonly ReminderList[];
   readonly calendarEvents?: readonly LocalCalendarEvent[];
   readonly feeds?: readonly FeedStatus[];
+  /** Notes de calendrier déjà présentes dans le vault simulé. */
+  readonly feedNotes?: readonly FeedNote[];
   /** Fichiers d'agenda ignorés à la lecture (injectés pour les tests d'UI). */
   readonly calendarWarnings?: readonly string[];
 }
@@ -267,6 +270,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   let events: LocalCalendarEvent[] = [...(options.moduleData?.calendarEvents ?? [])];
   let feeds: FeedStatus[] = [...(options.moduleData?.feeds ?? [])];
   let calendarFeeds: CalendarFeed[] = [];
+  let feedNotes: FeedNote[] = [...(options.moduleData?.feedNotes ?? [])];
   let seenPhotoIds: string[] = [];
   const reminderHistory = new Map<
     string,
@@ -281,6 +285,9 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   // qu'à l'écriture, jamais à la lecture.
   const eventHashes = new Map<string, Sha256>(
     events.map((event) => [event.id, calendarEventHash(event)]),
+  );
+  const feedNoteRevisions = new Map<string, Sha256>(
+    feedNotes.map((note) => [note.key, mockRevision(JSON.stringify(note))]),
   );
   // Même principe pour les listes : le hash de précondition n'avance qu'à
   // l'écriture, jamais à la lecture (comme le fichier sur disque).
@@ -628,6 +635,45 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
           : feed,
       );
       return clone(calendarFeeds);
+    },
+
+    async calendarFeedNoteList(): Promise<{ items: FeedNote[]; warnings: string[] }> {
+      return { items: clone(feedNotes), warnings: [] };
+    },
+
+    async calendarFeedNoteSave(input: { note: FeedNote; expected?: Sha256 }): Promise<FeedNote> {
+      const existing = feedNotes.find((note) => note.key === input.note.key);
+      const current = feedNoteRevisions.get(input.note.key);
+      if (existing && (input.expected === undefined || input.expected !== current)) {
+        throw new IpcError("E_PRECONDITION_FAILED", undefined, {
+          details: current ? { currentHash: current } : {},
+        });
+      }
+      if (!existing && input.expected !== undefined) {
+        throw new IpcError("E_PRECONDITION_FAILED", undefined, {
+          details: { currentHash: null },
+        });
+      }
+      const saved: FeedNote = {
+        ...input.note,
+        schemaVersion: 1,
+        updatedAt: now().toISOString(),
+        machineId: machineLocal.machineId,
+        revision: mockRevision(JSON.stringify(input.note)),
+      };
+      feedNotes = [...feedNotes.filter((note) => note.key !== saved.key), saved];
+      feedNoteRevisions.set(saved.key, saved.revision ?? "");
+      return clone(saved);
+    },
+
+    async calendarFeedNoteDelete(input: { key: string; expected: Sha256 }): Promise<void> {
+      const existing = feedNotes.find((note) => note.key === input.key);
+      if (!existing) throw new IpcError("E_NOT_FOUND", "Note introuvable.");
+      if (input.expected !== feedNoteRevisions.get(input.key)) {
+        throw new IpcError("E_PRECONDITION_FAILED");
+      }
+      feedNotes = feedNotes.filter((note) => note.key !== input.key);
+      feedNoteRevisions.delete(input.key);
     },
 
     async reminderList(filter?: RemindersFilter): Promise<Reminder[]> {

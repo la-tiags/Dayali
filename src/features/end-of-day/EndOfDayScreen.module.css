@@ -41,22 +41,17 @@
   opacity: 0.88;
 }
 
-/* Voile nocturne : s'assombrit au scroll (--night de 0 à 1) tout en laissant la photo deviner. */
+/*
+ * Voile nocturne : noir, sans teinte d'accent (la nuit doit rester neutre). Il s'assombrit au
+ * scroll (--night de 0 à 1) tout en laissant la photo du jour visible dessous.
+ */
 .nightVeil {
   position: fixed;
   z-index: 1;
   inset: 0;
   background:
-    radial-gradient(
-      ellipse at 50% 100%,
-      color-mix(in srgb, var(--backdrop-bottom) 62%, transparent) 0%,
-      color-mix(in srgb, var(--backdrop-bottom) 88%, transparent) 100%
-    ),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--backdrop-bottom) 35%, transparent) 0%,
-      color-mix(in srgb, var(--backdrop-bottom) 20%, transparent) 100%
-    );
+    radial-gradient(ellipse at 50% 100%, rgb(2 4 12 / 62%) 0%, rgb(1 2 8 / 88%) 100%),
+    linear-gradient(180deg, rgb(3 5 16 / 35%) 0%, rgb(0 0 4 / 20%) 100%);
   opacity: var(--night, 0);
   pointer-events: none;
   transition: opacity 0.9s ease-in-out;

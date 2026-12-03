@@ -5,6 +5,7 @@ pub mod calendar;
 pub mod config;
 pub mod day;
 pub mod feed_ics;
+pub mod feed_notes;
 pub mod feeds;
 pub mod home_photo_history;
 pub mod home_photos;

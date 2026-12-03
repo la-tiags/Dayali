@@ -124,7 +124,7 @@ describe("RemindersScreen", () => {
     renderScreen();
 
     expect(screen.getByRole("heading", { level: 1, name: "Rappels" })).toBeInTheDocument();
-    expect(screen.getByText("2 rappel(s) affiché(s)")).toBeInTheDocument();
+    expect(screen.getByText("2 rappels")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Payer la facture")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Appeler le dentiste")).toBeInTheDocument();
     expect(screen.getByText(/En retard/)).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe("RemindersScreen", () => {
 
     renderScreen();
 
-    expect(screen.getByText("0 rappel(s) affiché(s)")).toBeInTheDocument();
+    expect(screen.getByText("Aucun rappel")).toBeInTheDocument();
     expect(screen.getByText("Aucun rappel dans ce vault pour le moment.")).toBeInTheDocument();
     expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
@@ -177,7 +177,7 @@ describe("RemindersScreen", () => {
 
     expect(screen.getByText("Rappel créé.")).toBeInTheDocument();
     expect(await screen.findByDisplayValue("Nouveau rappel")).toBeInTheDocument();
-    expect(screen.getByText("1 rappel(s) affiché(s)")).toBeInTheDocument();
+    expect(screen.getByText("1 rappel")).toBeInTheDocument();
   });
 
   it("ouvre le panneau avancé (i) et modifie les propriétés du rappel", async () => {

@@ -13,6 +13,8 @@ import type {
   DayState,
   DeepPartial,
   FeedAddInput,
+  FeedNote,
+  FeedNotesResult,
   FeedStatus,
   FileRef,
   LocalCalendarEvent,
@@ -75,6 +77,17 @@ export interface CalendarFileRefInput {
 export interface CalendarImportFeedInput {
   readonly feedId: string;
   readonly url: string;
+}
+
+export interface FeedNoteSaveInput {
+  readonly note: FeedNote;
+  /** Hash de la version lue ; absent seulement pour une création. */
+  readonly expected?: Sha256;
+}
+
+export interface FeedNoteDeleteInput {
+  readonly key: string;
+  readonly expected: Sha256;
 }
 
 export interface ReminderSaveInput {
@@ -154,6 +167,10 @@ export interface IpcApi {
   calendarFeedAdd(input: FeedAddInput): Promise<CalendarFeed>;
   calendarFeedRemove(input: { readonly feedId: string }): Promise<void>;
   calendarFeedRefresh(input?: { readonly feedId?: string }): Promise<CalendarFeed[]>;
+  /** Notes personnelles des occurrences de flux, stockées dans le vault. */
+  calendarFeedNoteList(): Promise<FeedNotesResult>;
+  calendarFeedNoteSave(input: FeedNoteSaveInput): Promise<FeedNote>;
+  calendarFeedNoteDelete(input: FeedNoteDeleteInput): Promise<void>;
 
   // Module Rappels (étape (c)) : listes multiples, « Ma journée », dates.
   reminderList(filter?: RemindersFilter): Promise<Reminder[]>;

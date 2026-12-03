@@ -87,6 +87,9 @@ export interface Config {
   readonly notifications?: {
     readonly lateNight?: { readonly enabled?: boolean; readonly afterHour?: number };
     readonly dueReminders?: { readonly enabled?: boolean };
+    readonly dayStart?: { readonly enabled?: boolean; readonly hour?: number };
+    readonly events?: { readonly enabled?: boolean; readonly minutesBefore?: number };
+    readonly reminders?: { readonly enabled?: boolean; readonly digestHour?: number };
   };
   readonly appearance: {
     /** Thème de l'interface. `auto` suit le système. */
@@ -227,6 +230,23 @@ export interface FeedOccurrence {
   readonly calendarName?: string;
   /** Couleur `#RRGGBB` choisie pour ce calendrier. */
   readonly calendarColor?: string;
+}
+
+/** Note personnelle attachée à une occurrence de flux externe (stockée dans le vault). */
+export interface FeedNote {
+  readonly schemaVersion: number;
+  /** Clé stable `calendarId|seriesUid|début` ; jamais un chemin de fichier. */
+  readonly key: string;
+  readonly text: string;
+  readonly updatedAt: IsoDateTime;
+  readonly machineId: MachineId;
+  /** Hash de la version lue, requis pour modifier ou supprimer. */
+  readonly revision?: Sha256;
+}
+
+export interface FeedNotesResult {
+  readonly items: readonly FeedNote[];
+  readonly warnings: readonly string[];
 }
 
 /** Confidentialité déclarée d'un calendrier abonné par URL. */

@@ -13,7 +13,9 @@ use crate::models::calendar::{
     CalendarFeed, CalendarItem, CalendarListResult, FeedAddInput, LocalCalendarEvent,
 };
 use crate::models::common::FileRef;
+use crate::models::feed_notes::{FeedNote, FeedNotesResult};
 use crate::services::calendar as svc;
+use crate::services::feed_notes;
 use crate::services::feeds;
 
 /// Erreur unique des commandes non encore implémentées (temps 2).
@@ -134,6 +136,38 @@ pub fn calendar_delete(
 pub fn calendar_file_ref(state: State<'_, AppState>, id: String) -> Result<FileRef, DayaliError> {
     let (root, _) = vault_ids(&state)?;
     svc::get_file_ref(&root, &id)
+}
+
+/// Notes personnelles des occurrences de flux : elles vivent dans le vault, pas
+/// dans le cache du calendrier externe (lecture seule).
+#[tauri::command]
+pub fn calendar_feed_note_list(state: State<'_, AppState>) -> Result<FeedNotesResult, DayaliError> {
+    let (root, _) = vault_ids(&state)?;
+    feed_notes::list(&root)
+}
+
+/// Mapping Tauri : `calendar_feed_note_save` ← `{ note, expected? }`.
+#[tauri::command]
+pub fn calendar_feed_note_save(
+    state: State<'_, AppState>,
+    note: FeedNote,
+    expected: Option<String>,
+) -> Result<FeedNote, DayaliError> {
+    let _guard = state.lock_writes()?;
+    let (root, machine_id) = vault_ids(&state)?;
+    feed_notes::save(&root, note, expected.as_deref(), &machine_id, Utc::now())
+}
+
+/// Mapping Tauri : `calendar_feed_note_delete` ← `{ key, expected }`.
+#[tauri::command]
+pub fn calendar_feed_note_delete(
+    state: State<'_, AppState>,
+    key: String,
+    expected: String,
+) -> Result<(), DayaliError> {
+    let _guard = state.lock_writes()?;
+    let (root, _) = vault_ids(&state)?;
+    feed_notes::delete(&root, &key, &expected, Utc::now())
 }
 
 /// Mapping Tauri : `calendar_import_feed` ← `invoke("calendar_import_feed", { feedId, url })`

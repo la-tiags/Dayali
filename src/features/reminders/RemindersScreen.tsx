@@ -1,9 +1,11 @@
 import type { FormEvent, KeyboardEvent } from "react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
+import { Icon } from "../../components/ui/Icon";
 import type { LocalDate, Reminder, ReminderList } from "../../lib/contracts/types";
 import { formatLocalDate, logicalDay } from "../../lib/day";
 import { userMessage } from "../../lib/ipc/errors";
+import { countLabel } from "../../lib/plural";
 import {
   applyRemindersFilter,
   filterForMaJournee,
@@ -93,6 +95,7 @@ export function RemindersScreen({
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(true);
 
   const selectList = (id: string | null) => {
@@ -247,6 +250,14 @@ export function RemindersScreen({
     }
   };
 
+  // Ouvre le <dialog> en modal dès qu'il est monté : Échap, piège de focus et fond inerte sont natifs.
+  const openModal = useCallback((dialog: HTMLDialogElement | null) => {
+    if (!dialog || dialog.open) return;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    dialog.querySelector<HTMLElement>("#adv-title")?.focus();
+  }, []);
+
   const openAdvanced = (reminder: Reminder) => {
     setNotice(null);
     setConfirmingId(null);
@@ -302,6 +313,17 @@ export function RemindersScreen({
     }
   };
 
+  /** Vue « Tous » : ramène un rappel à la journée courante sans ouvrir ses propriétés. */
+  const addToToday = async (reminder: Reminder) => {
+    setNotice(null);
+    setMovingId(reminder.id);
+    const saved = await saveReminder({
+      reminder: { ...reminder, dueDate: logicalDate, updatedAt: now.toISOString() },
+    });
+    setMovingId(null);
+    if (saved) setNotice("Rappel ajouté à aujourd'hui.");
+  };
+
   /** Renommage direct depuis la liste ; renvoie `false` si l'écriture échoue (le titre revient). */
   const rename = async (reminder: Reminder, title: string): Promise<boolean> => {
     setNotice(null);
@@ -332,7 +354,7 @@ export function RemindersScreen({
             Rappels
           </h1>
           <p className={styles.meta}>
-            {loading ? "Chargement…" : `${orderedItems.length} rappel(s) affiché(s)`}
+            {loading ? "Chargement…" : countLabel(orderedItems.length, "rappel")}
           </p>
         </div>
         <fieldset className={styles.viewSwitch}>
@@ -392,9 +414,10 @@ export function RemindersScreen({
                 size="sm"
                 variant="ghost"
                 type="button"
+                aria-label="Annuler"
                 onClick={() => setIsCreatingList(false)}
               >
-                ✕
+                <Icon name="x" />
               </Button>
             </form>
           ) : (
@@ -534,10 +557,17 @@ export function RemindersScreen({
                   showListName={showListNames}
                   logicalDate={logicalDate}
                   locale={locale}
-                  busy={togglingId === reminder.id}
+                  busy={togglingId === reminder.id || movingId === reminder.id}
+                  showAddToToday={
+                    view === "all" &&
+                    selectedListId === null &&
+                    reminder.status === "open" &&
+                    reminder.dueDate !== logicalDate
+                  }
                   onToggle={() => void toggle(reminder)}
                   onRename={(title) => rename(reminder, title)}
                   onOpenInfo={() => openAdvanced(reminder)}
+                  onAddToToday={() => void addToToday(reminder)}
                 />
               ))}
             </ul>
@@ -552,7 +582,10 @@ export function RemindersScreen({
                   aria-expanded={showCompleted}
                 >
                   <span>Terminés ({completedItems.length})</span>
-                  <span aria-hidden="true">{showCompleted ? "▲ Masquer" : "▼ Afficher"}</span>
+                  <span className={styles.completedHint} aria-hidden="true">
+                    {showCompleted ? "Masquer" : "Afficher"}
+                    <Icon name={showCompleted ? "chevronUp" : "chevronDown"} size={14} />
+                  </span>
                 </button>
                 {showCompleted ? (
                   <ul className={styles.items}>
@@ -565,9 +598,16 @@ export function RemindersScreen({
                         logicalDate={logicalDate}
                         locale={locale}
                         busy={togglingId === reminder.id}
+                        showAddToToday={
+                          view === "all" &&
+                          selectedListId === null &&
+                          reminder.status === "open" &&
+                          reminder.dueDate !== logicalDate
+                        }
                         onToggle={() => void toggle(reminder)}
                         onRename={(title) => rename(reminder, title)}
                         onOpenInfo={() => openAdvanced(reminder)}
+                        onAddToToday={() => void addToToday(reminder)}
                       />
                     ))}
                   </ul>
@@ -580,11 +620,19 @@ export function RemindersScreen({
 
       {/* Panneau secondaire / popover avancé (i) */}
       {inspectingReminder ? (
-        <div
-          className={styles.advancedOverlay}
-          role="dialog"
+        // biome-ignore lint/a11y/useKeyWithClickEvents: la fermeture au clavier est native (Échap déclenche `close`) ; le clic sur le fond n'est qu'un raccourci souris.
+        <dialog
+          ref={openModal}
+          // `closedby` : fermeture déclarative (Échap + clic extérieur) là où c'est supporté ; le onClick ci-dessous sert de repli.
+          {...{ closedby: "any" }}
+          className={styles.advancedDialog}
           aria-labelledby="advanced-title"
           data-testid="reminder-advanced-dialog"
+          onClose={() => setInspectingReminder(null)}
+          onClick={(event) => {
+            // Un clic sur le fond (le <dialog> lui-même, pas son contenu) ferme le panneau.
+            if (event.target === event.currentTarget) setInspectingReminder(null);
+          }}
         >
           <div className={styles.advancedPanel}>
             <div className={styles.advancedHeader}>
@@ -764,7 +812,7 @@ export function RemindersScreen({
               )}
             </div>
           </div>
-        </div>
+        </dialog>
       ) : null}
     </section>
   );

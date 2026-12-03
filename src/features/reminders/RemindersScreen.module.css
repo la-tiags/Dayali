@@ -1,7 +1,7 @@
 .screen {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .header {
@@ -19,12 +19,13 @@
 }
 
 .title {
-  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 500;
+  font-size: var(--text-title);
 }
 
 .meta {
   color: var(--color-text-faint);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 .viewSwitch {
@@ -55,13 +56,14 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-elevated);
 }
 
 .panelTitle {
-  font-size: 1.0625rem;
+  font-weight: 500;
+  font-size: var(--text-md);
 }
 
 /* Champ de saisie rapide (Apple style) */
@@ -73,15 +75,14 @@
 
 .quickInput {
   width: 100%;
-  min-height: 3rem;
-  padding: var(--space-3) var(--space-4);
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background-color: var(--color-bg-elevated);
   color: var(--color-text);
   font: inherit;
-  font-size: 1rem;
-  box-shadow: var(--shadow-1);
+  font-size: var(--text-sm);
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;
@@ -112,19 +113,19 @@
 
 .quickMetaLabel {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .quickMetaInput {
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   background-color: var(--color-bg-elevated);
   color: var(--color-text);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .quickMetaInput:focus {
@@ -147,14 +148,14 @@
 
 .label {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .input,
 .textarea {
   width: 100%;
-  min-height: 2.5rem;
+  min-height: var(--control-h);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
@@ -187,22 +188,22 @@
 
 .formError {
   color: var(--color-danger);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .info {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .notice {
   min-height: 1.25rem;
   margin: 0;
   color: var(--color-success);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .errorBanner {
@@ -225,18 +226,18 @@
 }
 
 .errorTitle {
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .errorCode {
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
   opacity: 0.85;
 }
 
 .errorDetail {
   color: var(--color-text);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .empty {
@@ -244,15 +245,15 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-4);
-  border: 1px dashed var(--color-border);
+  border: 1px dashed var(--color-hairline);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .emptyHint {
   color: var(--color-text-faint);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .listsContainer {
@@ -275,11 +276,34 @@
   background-color: var(--color-bg);
   color: var(--color-text);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 .listName {
   color: var(--color-text-faint);
+}
+
+/* Vue « Tous » : ramène la tâche au jour courant, juste avant le nom de la liste. */
+.addTodayButton {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.addTodayButton:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+
+.addTodayButton:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .completedSection {
@@ -288,7 +312,13 @@
   gap: var(--space-3);
   margin-top: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.completedHint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .completedToggle {
@@ -302,8 +332,8 @@
   background-color: var(--color-surface);
   color: var(--color-text-muted);
   font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
@@ -314,28 +344,36 @@
 }
 
 /* Panneau avancé (i) Overlay / Modal */
-.advancedOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  background-color: rgb(0 0 0 / 60%);
+.advancedDialog::backdrop {
+  background-color: rgb(0 0 0 / 55%);
   backdrop-filter: blur(4px);
+}
+
+.advancedDialog:modal {
+  overscroll-behavior: contain;
+}
+
+.advancedDialog {
+  width: min(32rem, calc(100% - var(--space-5)));
+  max-height: calc(100dvh - var(--space-5));
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
 }
 
 .advancedPanel {
   display: flex;
+  font-size: var(--text-sm);
   flex-direction: column;
   gap: var(--space-4);
   width: 100%;
-  max-width: 32rem;
-  max-height: 90vh;
+  max-height: calc(100dvh - var(--space-5));
   overflow-y: auto;
   padding: var(--space-5);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-elevated);
   box-shadow: var(--shadow-1);
@@ -367,12 +405,12 @@
 
 .confirmTitle {
   color: var(--color-danger);
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .confirmDetail {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 @media (width <= 40rem) {
@@ -397,9 +435,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 2.5rem;
+  min-height: var(--control-h);
   padding: 0 var(--space-2);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
   transition: background-color 0.15s ease;
 }
 
@@ -417,7 +455,7 @@
   background-color: transparent;
   color: var(--color-text);
   font: inherit;
-  font-size: 1rem;
+  font-size: var(--text-md);
   text-overflow: ellipsis;
 }
 
@@ -437,7 +475,7 @@
 .priorityMark {
   flex-shrink: 0;
   color: var(--color-accent-text);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.06em;
 }
 
@@ -460,7 +498,7 @@
   align-items: center;
   gap: var(--space-3);
   color: var(--color-text-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 .notesMark {
@@ -473,12 +511,12 @@
 
 .dueChipToday {
   color: var(--color-accent-text);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dueChipOverdue {
   color: var(--color-danger);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .listName {
@@ -500,7 +538,7 @@
   border-radius: 999px;
   background-color: transparent;
   color: var(--color-text-faint);
-  font-size: 1.0625rem;
+  font-size: var(--text-md);
   cursor: pointer;
   opacity: 0;
   transition:
@@ -540,5 +578,5 @@
 .dangerZone {
   margin-top: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-hairline);
 }

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Button } from "../../components/ui/Button";
 import { SettingToggle } from "../../components/ui/SettingToggle";
+import type { NotificationSettings as NotificationSettingsValue } from "../../lib/notifications";
 import {
   ACCENT_GROUPS,
   DEFAULT_ACCENT,
@@ -10,6 +11,7 @@ import {
 } from "../../lib/theme";
 import { UpdatesPanel } from "../updates/UpdatesPanel";
 import { CalendarFeedsPanel } from "./CalendarFeedsPanel";
+import { NotificationSettings, type NotificationSettingsPatch } from "./NotificationSettings";
 import styles from "./SettingsScreen.module.css";
 
 export interface SettingsScreenProps {
@@ -27,6 +29,8 @@ export interface SettingsScreenProps {
   onThemeChange?: (value: ThemeChoice) => void;
   onAccentColorChange?: (value: string) => void;
   onFollowSystemAccentChange?: (value: boolean) => void;
+  notifications?: NotificationSettingsValue;
+  onNotificationsChange?: (patch: NotificationSettingsPatch) => void;
   onOpenVaultChooser?: () => void;
   version?: string;
 }
@@ -44,6 +48,8 @@ export function SettingsScreen({
   onThemeChange,
   onAccentColorChange,
   onFollowSystemAccentChange,
+  notifications,
+  onNotificationsChange,
   onOpenVaultChooser,
   version = "0.1.0",
 }: SettingsScreenProps) {
@@ -54,6 +60,7 @@ export function SettingsScreen({
   const followSystemId = useId();
   const currentAccent = normalizeAccent(accentColor);
   const calendarsSectionId = useId();
+  const notificationsSectionId = useId();
   const updatesSectionId = useId();
   const aboutSectionId = useId();
   const launchToggleId = useId();
@@ -102,6 +109,10 @@ export function SettingsScreen({
           disabled={busy || !onOpenDashboardOnLaunchChange}
           onChange={(value) => onOpenDashboardOnLaunchChange?.(value)}
         />
+        <p className={styles.hint}>
+          Sans l'accueil, les tâches non terminées de la veille sont proposées dans une fenêtre au
+          début de chaque nouvelle journée ; fermer cette fenêtre les abandonne.
+        </p>
       </section>
 
       <section className={styles.card} aria-labelledby={appearanceSectionId}>
@@ -175,6 +186,21 @@ export function SettingsScreen({
           Calendriers en ligne
         </h2>
         <CalendarFeedsPanel />
+      </section>
+
+      <section className={styles.card} aria-labelledby={notificationsSectionId}>
+        <h2 className={styles.sectionTitle} id={notificationsSectionId}>
+          Notifications
+        </h2>
+        {notifications ? (
+          <NotificationSettings
+            settings={notifications}
+            disabled={busy}
+            onChange={onNotificationsChange}
+          />
+        ) : (
+          <p className={styles.hint}>Chargement des préférences…</p>
+        )}
       </section>
 
       <section className={styles.card} aria-labelledby={updatesSectionId}>

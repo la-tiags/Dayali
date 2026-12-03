@@ -47,6 +47,7 @@ export function CalendarRoute() {
     <AppShell
       vaultName={vault.name}
       banners={banners}
+      wide
       onOpenVaultChooser={() => void openVaultChooser()}
     >
       <CalendarScreen />

@@ -1,7 +1,8 @@
 import type { FormEvent } from "react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../components/ui/Button";
+import { Icon } from "../../components/ui/Icon";
 import {
   addDays,
   compareAgendaItems,
@@ -11,9 +12,17 @@ import {
   localInputToInstant,
   weekStartFor,
 } from "../../lib/agenda";
-import type { CalendarItem, LocalCalendarEvent, LocalDate } from "../../lib/contracts/types";
+import type {
+  CalendarItem,
+  FeedNote,
+  LocalCalendarEvent,
+  LocalDate,
+} from "../../lib/contracts/types";
 import { formatLocalDate, logicalDay } from "../../lib/day";
-import { userMessage } from "../../lib/ipc/errors";
+import { feedNoteKey } from "../../lib/feedNotes";
+import { getIpc } from "../../lib/ipc";
+import { normalizeIpcError, userMessage } from "../../lib/ipc/errors";
+import { countLabel } from "../../lib/plural";
 import {
   formatLocalDateLong,
   localTimeInZone,
@@ -48,30 +57,31 @@ function eventTimeLabel(item: CalendarItem, locale: string): string {
   return `${start} – ${end}`;
 }
 
+/** Libellé complet d'un événement pour la fenêtre de détails (jour de fin inclus). */
+function eventRangeLabel(item: CalendarItem, locale: string): string {
+  if ("date" in item.start) {
+    const lastDay = "date" in item.end ? addDays(item.end.date, -1) : item.start.date;
+    const range =
+      lastDay === item.start.date
+        ? formatLocalDateLong(item.start.date, locale)
+        : `Du ${formatLocalDateLong(item.start.date, locale)} au ${formatLocalDateLong(lastDay, locale)}`;
+    return `${range} · journée entière`;
+  }
+  const day = instantToLocalInput(item.start.dateTime, item.start.timeZone).slice(0, 10);
+  const start = localTimeInZone(item.start.dateTime, item.start.timeZone, locale);
+  if ("date" in item.end) return `${formatLocalDateLong(day, locale)} · ${start}`;
+  const end = localTimeInZone(item.end.dateTime, item.end.timeZone, locale);
+  return `${formatLocalDateLong(day, locale)} · ${start} – ${end}`;
+}
+
 function splitLocalInput(value: string): { date: string; time: string } | null {
   const match = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/);
   if (!match) return null;
   return { date: match[1] ?? "", time: match[2] ?? "" };
 }
 
-const HOURS = [
-  "07:00",
-  "08:00",
-  "09:00",
-  "10:00",
-  "11:00",
-  "12:00",
-  "13:00",
-  "14:00",
-  "15:00",
-  "16:00",
-  "17:00",
-  "18:00",
-  "19:00",
-  "20:00",
-  "21:00",
-  "22:00",
-] as const;
+/** Journée complète, de 00:00 à 23:00 : la grille couvre 24 heures. */
+const HOURS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
 
 const MINI_WEEKDAYS = [
   { key: "mon", label: "L" },
@@ -93,8 +103,8 @@ function getEventStartHour(item: CalendarItem, timeZone: string): number | null 
   return Number(split.time.split(":")[0]);
 }
 
-/** Première heure et nombre d'heures couvertes par la grille horaire (07:00 → 23:00). */
-const GRID_START_HOUR = 7;
+/** Première heure et nombre d'heures couvertes par la grille horaire (00:00 → 24:00). */
+const GRID_START_HOUR = 0;
 const GRID_TOTAL_MINUTES = HOURS.length * 60;
 const GRID_START_MINUTES = GRID_START_HOUR * 60;
 /** Hauteur minimale d'un bloc, en pourcentage de la grille (≈ 20 px). */
@@ -124,6 +134,19 @@ interface TimedEntry {
   readonly startMinute: number;
   readonly endMinute: number;
 }
+
+/** Fiche ancrée à côté de l'événement cliqué (coordonnées viewport, en pixels). */
+interface EventDetail {
+  readonly item: CalendarItem;
+  readonly left: number;
+  readonly top: number;
+  /** Élément qui avait le focus à l'ouverture, pour le lui rendre à la fermeture. */
+  readonly restoreFocus: HTMLElement | null;
+}
+
+/** Largeur maximale de la fiche, et écart avec le bloc de l'événement. */
+const DETAIL_POPOVER_WIDTH = 352;
+const DETAIL_POPOVER_GAP = 8;
 
 /**
  * Place les événements horaires d'une journée **sur** la grille au lieu de les empiler dans
@@ -352,6 +375,33 @@ export function CalendarScreen({
   const [reloading, setReloading] = useState(false);
   /** Confirmation de suppression affichée dans la boîte de dialogue (grilles sans carte). */
   const [confirmDeleteInDialog, setConfirmDeleteInDialog] = useState(false);
+  /** Événement affiché en lecture seule (local ou flux externe). */
+  const [detail, setDetail] = useState<EventDetail | null>(null);
+  /** Notes personnelles des occurrences de flux, stockées dans le vault. */
+  const [feedNotes, setFeedNotes] = useState<ReadonlyMap<string, FeedNote>>(new Map());
+  const [noteWarnings, setNoteWarnings] = useState<readonly string[]>([]);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const detailPanelRef = useRef<HTMLDivElement | null>(null);
+  const multiDayContainerRef = useRef<HTMLDivElement | null>(null);
+  const closeDetails = useCallback(() => setDetail(null), []);
+
+  // La grille couvre désormais 00:00 → 24:00 : à l'ouverture d'une vue horaire,
+  // on se place autour de 8 h plutôt que tout en haut de la nuit.
+  useEffect(() => {
+    // `anchorDate` est une dépendance volontaire : changer de jour repositionne la grille.
+    if (!anchorDate) return;
+    if (viewMode === "threeDays" || viewMode === "week") {
+      if (multiDayContainerRef.current) multiDayContainerRef.current.scrollTop = 8 * 48;
+      return;
+    }
+    if (viewMode !== "day") return;
+    const row = document.querySelector<HTMLElement>('[data-calendar-hour="08:00"]');
+    if (row && typeof row.scrollIntoView === "function") {
+      row.scrollIntoView({ block: "center" });
+    }
+  }, [viewMode, anchorDate]);
 
   // Chargement initial (ou rechargement si une autre fenêtre était chargée).
   useEffect(() => {
@@ -360,7 +410,31 @@ export function CalendarScreen({
     void loadAgenda(range);
   }, [agendaRange, loadAgenda, range, vault]);
 
+  // Les notes de flux vivent dans le vault : on les charge une fois par vault,
+  // indépendamment de la fenêtre d'agenda affichée.
+  useEffect(() => {
+    if (!vault) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await getIpc().calendarFeedNoteList();
+        if (cancelled) return;
+        setFeedNotes(new Map(result.items.map((note) => [note.key, note])));
+        setNoteWarnings(result.warnings);
+      } catch {
+        // Une note illisible ne doit pas empêcher l'agenda de s'afficher ; la
+        // prochaine ouverture de la fiche signalera l'erreur d'écriture.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vault]);
+
   const groups = useMemo(() => {
+    // Les vues grille n'utilisent pas cette liste jour par jour ; la calculer pour
+    // 365 jours à chaque rendu rendait la vue Année inutilisable.
+    if (viewMode !== "list") return [];
     const result: { date: LocalDate; items: CalendarItem[] }[] = [];
     for (let cursor = range.from; cursor <= range.to; cursor = addDays(cursor, 1)) {
       const items = eventsOnDate(agenda.items, cursor).slice().sort(compareAgendaItems);
@@ -410,9 +484,24 @@ export function CalendarScreen({
   const nowPercent = useMemo(() => {
     if (!currentHourMinute) return null;
     const { hour, minute } = currentHourMinute;
-    if (hour < 7 || hour > 22) return null;
-    return (((hour - 7) * 60 + minute) / (16 * 60)) * 100;
+    if (hour < 0 || hour > 23) return null;
+    return ((hour * 60 + minute) / (24 * 60)) * 100;
   }, [currentHourMinute]);
+
+  /**
+   * Carte des événements par jour pour l'année entière, calculée **une fois** : la vue
+   * Année ne refait plus `eventsOnDate` 365 fois à chaque tick d'horloge, ce qui la rendait
+   * instable sur un agenda fourni.
+   */
+  const yearEventCounts = useMemo(() => {
+    if (viewMode !== "year") return new Map<LocalDate, number>();
+    const counts = new Map<LocalDate, number>();
+    for (let cursor = range.from; cursor <= range.to; cursor = addDays(cursor, 1)) {
+      const count = eventsOnDate(agenda.items, cursor).length;
+      if (count > 0) counts.set(cursor, count);
+    }
+    return counts;
+  }, [viewMode, range.from, range.to, agenda.items]);
 
   const monthGridDays = useMemo(() => {
     if (viewMode !== "month") return [];
@@ -556,6 +645,70 @@ export function CalendarScreen({
     return () => dialog.removeEventListener("close", onClose);
   }, []);
 
+  // Fiche ancrée : un panneau flottant hors de la grille, pas une modale centrée. Clic
+  // extérieur, Échap, défilement ou redimensionnement la referment ; un clic sur un autre
+  // événement la déplace simplement sur le nouveau bloc.
+  useEffect(() => {
+    if (!detail) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const panel = detailPanelRef.current;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (panel?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-calendar-event-anchor]")) return;
+      closeDetails();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeDetails();
+    };
+    // Le défilement du panneau lui-même (description longue) ne doit pas le fermer.
+    const onScroll = (event: Event) => {
+      const panel = detailPanelRef.current;
+      if (panel && event.target instanceof Node && panel.contains(event.target)) return;
+      closeDetails();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", closeDetails);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", closeDetails);
+    };
+  }, [closeDetails, detail]);
+
+  // Changer de période ou de vue invalide l'ancrage : la fiche ne doit pas rester
+  // flottante à côté d'une grille qui n'affiche plus l'événement.
+  const calendarViewKey = `${viewMode}:${anchorDate}`;
+  useEffect(() => {
+    if (!calendarViewKey) return;
+    closeDetails();
+  }, [calendarViewKey, closeDetails]);
+
+  // Une fois le panneau mesuré, on borne son haut dans la fenêtre sans le déplacer
+  // horizontalement ; puis on lui donne le focus pour qu'Échap fonctionne d'emblée.
+  useLayoutEffect(() => {
+    const panel = detailPanelRef.current;
+    if (!detail || !panel) return;
+    const rect = panel.getBoundingClientRect();
+    const top = Math.min(
+      Math.max(detail.top, 12),
+      Math.max(12, window.innerHeight - rect.height - 12),
+    );
+    panel.style.top = `${top}px`;
+    panel.focus({ preventScroll: true });
+  }, [detail]);
+
+  // Rend le focus au bloc d'origine quand la fiche se ferme.
+  useEffect(() => {
+    if (!detail) return;
+    return () => detail.restoreFocus?.focus();
+  }, [detail]);
+
   // `closedby` n'est pas encore pris en charge par WebKit : clic extérieur = fermeture.
   // On compare les coordonnées, pas la cible : le `<dialog>` est aussi la cible de son
   // propre remplissage et des espaces entre ses enfants.
@@ -609,6 +762,32 @@ export function CalendarScreen({
     resetForm();
   };
 
+  /**
+   * Ouvre la fiche à côté du bloc cliqué : à droite s'il reste la place, sinon à
+   * gauche (bord droit de la fenêtre ou fenêtre étroite). Le haut est aligné sur
+   * l'événement, puis borné à la fenêtre après mesure.
+   */
+  const openDetails = (item: CalendarItem, anchor: HTMLElement) => {
+    setNotice(null);
+    setConfirmingId(null);
+    setNoteError(null);
+    setNoteDraft(isLocalCalendarEvent(item) ? "" : (feedNotes.get(feedNoteKey(item))?.text ?? ""));
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(DETAIL_POPOVER_WIDTH, window.innerWidth - 24);
+    const roomRight = window.innerWidth - rect.right - DETAIL_POPOVER_GAP - 12;
+    const left =
+      roomRight >= width
+        ? rect.right + DETAIL_POPOVER_GAP
+        : Math.max(12, rect.left - DETAIL_POPOVER_GAP - width);
+    const top = Math.min(Math.max(rect.top, 12), Math.max(12, window.innerHeight - 280));
+    setDetail({
+      item,
+      left,
+      top,
+      restoreFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    });
+  };
+
   /** Ouvre la création dans une boîte de dialogue vierge. */
   const openCreateForm = () => {
     setNotice(null);
@@ -632,6 +811,45 @@ export function CalendarScreen({
     // Une journée entière a une fin exclusive : au minimum le lendemain.
     if (checked && endDateValue <= startDateValue) {
       setEndDateValue(addDays(startDateValue, 1));
+    }
+  };
+
+  /** Enregistre (ou retire, si le texte est vide) la note vault d'une occurrence de flux. */
+  const saveFeedNote = async (item: CalendarItem) => {
+    if (isLocalCalendarEvent(item) || !vault) return;
+    const key = feedNoteKey(item);
+    const existing = feedNotes.get(key);
+    const text = noteDraft.trim();
+    setNoteSaving(true);
+    setNoteError(null);
+    setNotice(null);
+    try {
+      if (!text) {
+        if (existing?.revision) {
+          await getIpc().calendarFeedNoteDelete({ key, expected: existing.revision });
+          const next = new Map(feedNotes);
+          next.delete(key);
+          setFeedNotes(next);
+          setNotice("Note supprimée du vault.");
+        }
+        return;
+      }
+      const saved = await getIpc().calendarFeedNoteSave({
+        note: {
+          schemaVersion: 1,
+          key,
+          text,
+          updatedAt: new Date().toISOString(),
+          machineId: vault.machineId,
+        },
+        ...(existing?.revision ? { expected: existing.revision } : {}),
+      });
+      setFeedNotes(new Map(feedNotes).set(key, saved));
+      setNotice("Note enregistrée dans le vault.");
+    } catch (cause) {
+      setNoteError(userMessage(normalizeIpcError(cause)));
+    } finally {
+      setNoteSaving(false);
     }
   };
 
@@ -789,69 +1007,56 @@ export function CalendarScreen({
   /** Clé stable d'un événement dans une vue (un événement de flux peut apparaître par jour). */
   const eventKey = (item: CalendarItem) => (isLocalCalendarEvent(item) ? item.id : item.uid);
 
-  /** Contenu commun d'une pastille : titre, horaire, lieu. */
-  const renderChipContent = (item: CalendarItem) => (
-    <>
+  /**
+   * Contenu d'une pastille. En compact (mois, journée entière), seul le titre
+   * est rendu : l'horaire prenait la moitié de la case et rognait l'intitulé.
+   * L'horaire et le lieu restent dans l'infobulle et la fiche de l'événement.
+   */
+  const renderChipContent = (item: CalendarItem, compact = false) =>
+    compact ? (
       <span className={styles.gridEventTitle}>{item.title}</span>
-      <span className={styles.gridEventMeta}>{eventTimeLabel(item, locale)}</span>
-      {item.location ? <span className={styles.gridEventMeta}>{item.location}</span> : null}
-    </>
-  );
+    ) : (
+      <>
+        <span className={styles.gridEventTitle}>{item.title}</span>
+        <span className={styles.gridEventMeta}>{eventTimeLabel(item, locale)}</span>
+        {item.location ? <span className={styles.gridEventMeta}>{item.location}</span> : null}
+      </>
+    );
 
   const chipLabel = (item: CalendarItem) =>
     `${item.title} — ${eventTimeLabel(item, locale)}${item.location ? ` — ${item.location}` : ""}`;
 
-  /** Pastille compacte en flux : cases du mois, ligne « journée entière » des vues multi-jours. */
-  const renderGridChip = (item: CalendarItem, date: LocalDate) => {
-    const label = chipLabel(item);
-    if (!isLocalCalendarEvent(item)) {
-      return (
-        <span
-          key={`${eventKey(item)}:${date}`}
-          className={styles.chipEvent}
-          title={`${label} (lecture seule)`}
-        >
-          {renderChipContent(item)}
-        </span>
-      );
-    }
-    return (
-      <button
-        key={`${eventKey(item)}:${date}`}
-        type="button"
-        className={styles.chipEvent}
-        title={label}
-        aria-label={`Modifier « ${item.title} »`}
-        onClick={() => beginEdit(item)}
-      >
-        {renderChipContent(item)}
-      </button>
-    );
-  };
+  /**
+   * Pastille compacte : cases du mois et ligne « journée entière » des vues
+   * multi-jours. Une seule ligne (heure + titre) pour que l'intitulé reste
+   * lisible dans une case étroite ; un clic ouvre la fiche de l'événement.
+   */
+  const renderGridChip = (item: CalendarItem, date: LocalDate) => (
+    <button
+      key={`${eventKey(item)}:${date}`}
+      type="button"
+      className={styles.chipEvent}
+      title={chipLabel(item)}
+      aria-label={`Voir « ${item.title} »`}
+      data-calendar-event-anchor="true"
+      onClick={(event) => openDetails(item, event.currentTarget)}
+    >
+      {renderChipContent(item, true)}
+    </button>
+  );
 
   /** Bloc positionné sur la grille horaire (Jour, 3 jours, Semaine). */
   const renderTimedBlock = (item: CalendarItem, date: LocalDate) => {
-    const label = chipLabel(item);
     const className = `${styles.gridEvent} ${item.status === "cancelled" ? styles.gridEventCancelled : ""}`;
-    if (!isLocalCalendarEvent(item)) {
-      return (
-        <span
-          key={`${eventKey(item)}:${date}`}
-          className={className}
-          title={`${label} (lecture seule)`}
-        >
-          {renderChipContent(item)}
-        </span>
-      );
-    }
     return (
       <button
         key={`${eventKey(item)}:${date}`}
         type="button"
         className={className}
-        title={label}
-        aria-label={`Modifier « ${item.title} »`}
-        onClick={() => beginEdit(item)}
+        title={chipLabel(item)}
+        aria-label={`Voir « ${item.title} »`}
+        data-calendar-event-anchor="true"
+        onClick={(event) => openDetails(item, event.currentTarget)}
       >
         {renderChipContent(item)}
       </button>
@@ -868,18 +1073,25 @@ export function CalendarScreen({
         <div className={styles.itemMain}>
           <div className={styles.itemBody}>
             <div className={styles.itemHeaderLine}>
-              <h4 className={styles.itemTitle}>{item.title}</h4>
-              {isLocalCalendarEvent(item) ? (
-                <button
-                  type="button"
-                  className={styles.infoButton}
-                  data-testid="calendar-info-btn"
-                  aria-label={`Inspecter « ${item.title} »`}
-                  onClick={() => beginEdit(item)}
-                >
-                  <span aria-hidden="true">ⓘ</span>
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className={styles.itemTitleButton}
+                aria-label={`Voir « ${item.title} »`}
+                data-calendar-event-anchor="true"
+                onClick={(event) => openDetails(item, event.currentTarget)}
+              >
+                {item.title}
+              </button>
+              <button
+                type="button"
+                className={styles.infoButton}
+                data-testid="calendar-info-btn"
+                aria-label={`Voir les détails de « ${item.title} »`}
+                data-calendar-event-anchor="true"
+                onClick={(event) => openDetails(item, event.currentTarget)}
+              >
+                <span aria-hidden="true">ⓘ</span>
+              </button>
             </div>
             <p className={styles.itemMeta}>
               <span className={styles.timeBadge}>{eventTimeLabel(item, locale)}</span>
@@ -971,9 +1183,7 @@ export function CalendarScreen({
             Agenda
           </h1>
           <p className={styles.meta}>
-            {loading
-              ? "Chargement de l'agenda…"
-              : `${agenda.items.length} événement(s) dans la fenêtre affichée`}
+            {loading ? "Chargement de l'agenda…" : countLabel(agenda.items.length, "événement")}
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -984,9 +1194,35 @@ export function CalendarScreen({
       </header>
 
       <section className={styles.viewToolbar} aria-label="Commandes du calendrier">
-        <div
+        <div className={styles.navControls}>
+          <Button
+            size="sm"
+            variant="secondary"
+            className={styles.arrowButton}
+            aria-label="Précédent (période précédente)"
+            onClick={handlePrev}
+          >
+            ‹
+          </Button>
+          <Button size="sm" variant="secondary" className={styles.todayBtn} onClick={handleToday}>
+            Aujourd'hui
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className={styles.arrowButton}
+            aria-label="Suivant (période suivante)"
+            onClick={handleNext}
+          >
+            ›
+          </Button>
+          <h2 className={styles.periodTitle} id="calendar-list-title">
+            {listTitle}
+          </h2>
+        </div>
+
+        <fieldset
           className={styles.viewSwitcher}
-          role="tablist"
           aria-label="Vues du calendrier"
           data-view-mode={viewMode}
         >
@@ -1004,42 +1240,30 @@ export function CalendarScreen({
               key={mode}
               size="sm"
               variant={viewMode === mode ? "primary" : "secondary"}
-              role="tab"
-              aria-selected={viewMode === mode}
+              aria-pressed={viewMode === mode}
               onClick={() => setViewMode(mode)}
             >
               {label}
             </Button>
           ))}
-        </div>
-
-        <div className={styles.navControls}>
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label="Précédent (période précédente)"
-            onClick={handlePrev}
-          >
-            Précédent
-          </Button>
-          <Button size="sm" variant="secondary" onClick={handleToday}>
-            Aujourd'hui
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label="Suivant (période suivante)"
-            onClick={handleNext}
-          >
-            Suivant
-          </Button>
-        </div>
+        </fieldset>
       </section>
 
       {resolvedZone.warning ? (
         <p className={styles.info} role="status" aria-live="polite">
           {resolvedZone.warning}
         </p>
+      ) : null}
+
+      {noteWarnings.length > 0 ? (
+        <div className={styles.warningBlock} role="status" data-testid="feed-note-warnings">
+          <p className={styles.warningTitle}>Notes de calendrier ignorées à la lecture</p>
+          <ul className={styles.warningList}>
+            {keyWarnings(noteWarnings).map(({ key, message }) => (
+              <li key={key}>{message} — fichier non modifié.</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       {agenda.warnings.length > 0 ? (
@@ -1097,7 +1321,7 @@ export function CalendarScreen({
               {editingId ? "Modifier l'événement" : "Nouvel événement"}
             </h2>
             <Button size="sm" variant="ghost" aria-label="Fermer" onClick={closeForm}>
-              <span aria-hidden="true">✕</span>
+              <Icon name="x" />
             </Button>
           </div>
           <form
@@ -1282,39 +1506,148 @@ export function CalendarScreen({
         </div>
       </dialog>
 
+      {detail
+        ? createPortal(
+            <div
+              ref={detailPanelRef}
+              className={styles.detailsPopover}
+              style={{ left: `${detail.left}px`, top: `${detail.top}px` }}
+              role="dialog"
+              aria-labelledby="calendar-details-title"
+              data-testid="calendar-event-details"
+              tabIndex={-1}
+            >
+              <div className={styles.detailsPanel}>
+                <header className={styles.detailsHeader}>
+                  <div className={styles.detailsHeading}>
+                    <p className={styles.detailsEyebrow}>
+                      {isLocalCalendarEvent(detail.item)
+                        ? "Événement local"
+                        : detail.item.calendarName
+                          ? `Calendrier « ${detail.item.calendarName} »`
+                          : "Calendrier externe"}
+                    </p>
+                    <h2 className={styles.detailsTitle} id="calendar-details-title">
+                      {detail.item.title}
+                    </h2>
+                    <p className={styles.detailsTime}>{eventRangeLabel(detail.item, locale)}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Fermer les détails"
+                    onClick={closeDetails}
+                  >
+                    <Icon name="x" />
+                  </Button>
+                </header>
+
+                <dl className={styles.detailsGrid}>
+                  {detail.item.location ? (
+                    <div className={styles.detailsRow}>
+                      <dt>Lieu</dt>
+                      <dd>{detail.item.location}</dd>
+                    </div>
+                  ) : null}
+                  {detail.item.status !== "confirmed" ? (
+                    <div className={styles.detailsRow}>
+                      <dt>Statut</dt>
+                      <dd>{detail.item.status === "cancelled" ? "Annulé" : "Tentative"}</dd>
+                    </div>
+                  ) : null}
+                  <div className={styles.detailsRow}>
+                    <dt>Source</dt>
+                    <dd>
+                      {isLocalCalendarEvent(detail.item)
+                        ? "Calendrier local du vault"
+                        : "Flux externe — lecture seule"}
+                    </dd>
+                  </div>
+                </dl>
+
+                {detail.item.description ? (
+                  <p className={styles.detailsDescription}>{detail.item.description}</p>
+                ) : (
+                  <p className={styles.detailsMuted}>Aucune description.</p>
+                )}
+
+                {!isLocalCalendarEvent(detail.item) ? (
+                  <div className={styles.feedNote}>
+                    <label className={styles.feedNoteLabel} htmlFor="calendar-feed-note">
+                      Note personnelle (vault)
+                    </label>
+                    <p className={styles.feedNoteHint}>
+                      Conservée dans le vault, même hors connexion. Le flux reste en lecture seule ;
+                      laissez vide pour supprimer la note.
+                    </p>
+                    <textarea
+                      id="calendar-feed-note"
+                      className={styles.feedNoteInput}
+                      rows={3}
+                      maxLength={20_000}
+                      value={noteDraft}
+                      disabled={noteSaving}
+                      onChange={(event) => setNoteDraft(event.currentTarget.value)}
+                    />
+                    {noteError ? (
+                      <p className={styles.feedNoteError} role="alert">
+                        {noteError}
+                      </p>
+                    ) : null}
+                    <div className={styles.feedNoteActions}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={noteSaving}
+                        onClick={() => void saveFeedNote(detail.item)}
+                      >
+                        {noteSaving ? "Enregistrement…" : "Enregistrer la note"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <footer className={styles.detailsFooter}>
+                  {isLocalCalendarEvent(detail.item) ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const item = detail.item;
+                          if (!isLocalCalendarEvent(item)) return;
+                          closeDetails();
+                          beginEdit(item);
+                        }}
+                      >
+                        Modifier
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const item = detail.item;
+                          if (!isLocalCalendarEvent(item)) return;
+                          closeDetails();
+                          beginEdit(item);
+                          setConfirmDeleteInDialog(true);
+                        }}
+                      >
+                        Supprimer
+                      </Button>
+                    </>
+                  ) : null}
+                  <Button size="sm" variant="secondary" onClick={closeDetails}>
+                    Fermer
+                  </Button>
+                </footer>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+
       <section className={styles.listSection} aria-labelledby="calendar-list-title">
-        <div className={styles.headerNavigation}>
-          <button
-            type="button"
-            className={styles.navArrowBtn}
-            onClick={handlePrev}
-            aria-label="Reculer d'une période"
-            title="Reculer"
-          >
-            ‹
-          </button>
-          <h2 className={styles.panelTitle} id="calendar-list-title">
-            {listTitle}
-          </h2>
-          <button
-            type="button"
-            className={styles.navArrowBtn}
-            onClick={handleNext}
-            aria-label="Avancer d'une période"
-            title="Avancer"
-          >
-            ›
-          </button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={handleToday}
-            className={styles.todayQuickBtn}
-            aria-label="Revenir au jour courant"
-          >
-            Aujourd'hui
-          </Button>
-        </div>
         {loading && agenda.items.length === 0 ? (
           <p className={styles.empty} role="status" aria-live="polite">
             Chargement des événements…
@@ -1378,10 +1711,9 @@ export function CalendarScreen({
               const dayEvents = eventsOnDate(agenda.items, anchorDate);
               const allDayItems = dayEvents.filter((item) => "date" in item.start);
               const timedItems = dayEvents.filter((item) => !("date" in item.start));
-              const outsideHoursItems = timedItems.filter((item) => {
-                const h = getEventStartHour(item, timeZone);
-                return h === null || h < 7 || h > 22;
-              });
+              const outsideHoursItems = timedItems.filter(
+                (item) => getEventStartHour(item, timeZone) === null,
+              );
               const placedEvents = placeTimedEvents(timedItems, timeZone);
 
               return (
@@ -1397,7 +1729,11 @@ export function CalendarScreen({
 
                   <div className={styles.timelineGrid}>
                     {HOURS.map((hourStr) => (
-                      <div key={hourStr} className={styles.timelineRow}>
+                      <div
+                        key={hourStr}
+                        className={styles.timelineRow}
+                        data-calendar-hour={hourStr}
+                      >
                         <div className={styles.timelineGutter}>{hourStr}</div>
                         <div className={styles.timelineSlot} />
                       </div>
@@ -1439,7 +1775,11 @@ export function CalendarScreen({
             })()}
           </div>
         ) : viewMode === "threeDays" || viewMode === "week" ? (
-          <div className={styles.multiDayContainer} data-testid="calendar-grid">
+          <div
+            ref={multiDayContainerRef}
+            className={styles.multiDayContainer}
+            data-testid="calendar-grid"
+          >
             <div
               className={styles.multiDayHeaderRow}
               style={{
@@ -1569,12 +1909,7 @@ export function CalendarScreen({
                       </button>
                     </div>
                     <div className={styles.monthDayEventsList}>
-                      {dayEvents.slice(0, 3).map((item) => renderGridChip(item, d))}
-                      {dayEvents.length > 3 && (
-                        <span className={styles.moreEventsBadge}>
-                          +{dayEvents.length - 3} autre(s)
-                        </span>
-                      )}
+                      {dayEvents.map((item) => renderGridChip(item, d))}
                     </div>
                   </div>
                 );
@@ -1623,8 +1958,8 @@ export function CalendarScreen({
                         const dayNum = dayOffset + 1;
                         const dayStr = `${yearNum}-${String(monthIdx + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
                         const isTodayYearDay = dayStr === todayDate;
-                        const dayEvts = eventsOnDate(agenda.items, dayStr);
-                        const hasEvts = dayEvts.length > 0;
+                        const eventCount = yearEventCounts.get(dayStr) ?? 0;
+                        const hasEvts = eventCount > 0;
 
                         return (
                           <button
@@ -1635,7 +1970,7 @@ export function CalendarScreen({
                               setAnchorDate(dayStr);
                               setViewMode("day");
                             }}
-                            title={`${dayNum} ${monthName} ${hasEvts ? `(${dayEvts.length} événement(s))` : ""}`}
+                            title={`${dayNum} ${monthName}${hasEvts ? ` (${eventCount} ${eventCount > 1 ? "événements" : "événement"})` : ""}`}
                           >
                             <span className={styles.yearMiniDayNum}>{dayNum}</span>
                             {hasEvts && <span className={styles.yearEventDot} />}
@@ -1652,14 +1987,40 @@ export function CalendarScreen({
               <h3 className={styles.yearSummaryTitle}>
                 Événements de l'année {anchorDate.slice(0, 4)}
               </h3>
-              {groups.filter((g) => g.items.length > 0).length === 0 ? (
+              {yearEventCounts.size === 0 ? (
                 <p className={styles.emptyHint}>Aucun événement cette année.</p>
               ) : (
-                <ul className={styles.items}>
-                  {groups
-                    .filter((g) => g.items.length > 0)
-                    .flatMap((g) => g.items.map((item) => renderEventCard(item, g.date, true)))}
-                </ul>
+                <div className={styles.yearMonthsSummary}>
+                  {MONTH_INDEXES.map((monthIdx) => {
+                    const yearNum = Number(anchorDate.slice(0, 4));
+                    const monthObj = new Date(Date.UTC(yearNum, monthIdx, 1));
+                    const monthName = new Intl.DateTimeFormat(locale, {
+                      month: "long",
+                      timeZone: "UTC",
+                    }).format(monthObj);
+                    const prefix = `${yearNum}-${String(monthIdx + 1).padStart(2, "0")}`;
+                    let count = 0;
+                    for (const [date, events] of yearEventCounts) {
+                      if (date.startsWith(prefix)) count += events;
+                    }
+                    return (
+                      <button
+                        key={prefix}
+                        type="button"
+                        className={styles.yearMonthSummaryBtn}
+                        onClick={() => {
+                          setAnchorDate(`${prefix}-01`);
+                          setViewMode("month");
+                        }}
+                      >
+                        <span className={styles.yearMonthSummaryName}>{monthName}</span>
+                        <span className={styles.yearMonthSummaryCount}>
+                          {count} événement{count > 1 ? "s" : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>

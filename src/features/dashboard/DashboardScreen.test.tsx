@@ -108,12 +108,13 @@ describe("DashboardScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "Modifier la disposition" }));
     await user.click(screen.getByRole("button", { name: "+ Ajouter un widget" }));
+    // jsdom n'implémente pas l'API popover : les entrées restent « masquées » pour l'arbre d'accessibilité.
 
-    expect(screen.getByRole("menuitem", { name: /Aujourd'hui/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /7 jours/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /30 jours/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Aujourd'hui/, hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /7 jours/, hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /30 jours/, hidden: true })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("menuitem", { name: /Aujourd'hui/ }));
+    await user.click(screen.getByRole("button", { name: /Aujourd'hui/, hidden: true }));
     expect(onAddWidget).toHaveBeenCalledWith({ type: "agenda", view: "day" });
   });
 

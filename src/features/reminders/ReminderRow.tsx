@@ -92,12 +92,15 @@ export interface ReminderRowProps {
   listName: string;
   /** Nom de la liste affiché à droite (utile quand il existe plusieurs listes). */
   showListName: boolean;
+  /** Bouton « Aujourd'hui » devant le nom de la liste (vue Tous les rappels). */
+  showAddToToday?: boolean;
   logicalDate: LocalDate;
   locale: string;
   busy: boolean;
   onToggle: () => void;
   onRename: (title: string) => Promise<boolean>;
   onOpenInfo: () => void;
+  onAddToToday?: () => void;
 }
 
 /**
@@ -108,12 +111,14 @@ export function ReminderRow({
   reminder,
   listName,
   showListName,
+  showAddToToday = false,
   logicalDate,
   locale,
   busy,
   onToggle,
   onRename,
   onOpenInfo,
+  onAddToToday,
 }: ReminderRowProps) {
   const done = reminder.status === "done";
   const open = reminder.status === "open";
@@ -176,6 +181,18 @@ export function ReminderRow({
             {overdue ? <span className={styles.srOnly}>En retard : </span> : null}
             {dueText}
           </span>
+        ) : null}
+        {showAddToToday && onAddToToday ? (
+          <button
+            type="button"
+            className={styles.addTodayButton}
+            disabled={busy}
+            aria-label={`Rajouter « ${reminder.title} » à aujourd'hui`}
+            title="Rajouter à aujourd'hui"
+            onClick={onAddToToday}
+          >
+            Aujourd'hui
+          </button>
         ) : null}
         {showListName ? <span className={styles.listName}>{listName}</span> : null}
       </span>

@@ -1,9 +1,12 @@
+/* L'agenda remplit la fenêtre : plus de carte flottante au milieu de la page. */
 .screen {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  box-sizing: border-box;
+  flex: 1;
+  min-height: 0;
   min-width: 0;
+  flex-direction: column;
+  gap: var(--space-3);
+  box-sizing: border-box;
 }
 
 .viewToolbar {
@@ -12,10 +15,36 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-elevated);
+}
+
+.navControls {
+  min-width: 0;
+}
+
+.arrowButton {
+  min-width: 2.25rem;
+  padding-inline: var(--space-2);
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+
+.todayBtn {
+  white-space: nowrap;
+}
+
+/* Titre de période : un seul en-tête, pas de barre de navigation en double. */
+.periodTitle {
+  min-width: 0;
+  margin: 0 0 0 var(--space-3);
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .viewSwitcher,
@@ -24,6 +53,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* <fieldset> sémantique : on retire ce que le navigateur lui ajoute par défaut. */
+.viewSwitcher {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
 }
 
 .header {
@@ -41,26 +78,26 @@
 }
 
 .title {
-  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 500;
+  font-size: var(--text-title);
 }
 
 .meta {
   color: var(--color-text-faint);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 .listSection {
   display: flex;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background-color: var(--color-bg-elevated);
 }
 
 .panelTitle {
-  font-size: 1.0625rem;
+  font-weight: 500;
+  font-size: var(--text-md);
 }
 
 .headerNavigation {
@@ -82,7 +119,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   transition:
     background-color 0.15s ease,
@@ -116,7 +153,7 @@
   color: var(--color-text-muted);
   border-radius: 50%;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   transition:
     color 0.15s ease,
     background-color 0.15s ease;
@@ -137,10 +174,10 @@
 /* Boîte de dialogue native de création / édition */
 .formDialog {
   width: min(34rem, calc(100vw - var(--space-5)));
-  max-height: calc(100vh - var(--space-5));
+  max-height: calc(100dvh - var(--space-5));
   margin: auto;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-elevated);
   color: var(--color-text);
@@ -157,6 +194,184 @@
   overscroll-behavior: contain;
   background-color: rgb(0 0 0 / 55%);
   backdrop-filter: blur(6px);
+}
+
+/*
+ * Fiche d'un événement (lecture seule) : panneau ancré à côté du bloc cliqué, à droite ou à
+ * gauche selon la place. `position: fixed` et portail dans `<body>` pour ne dépendre ni de la
+ * grille défilante ni d'un contexte d'empilement. Aucun fond modal : le calendrier reste visible.
+ */
+.detailsPopover {
+  position: fixed;
+  z-index: 80;
+  width: min(22rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--shadow-2, var(--shadow-1));
+  overflow: auto;
+  animation: details-in 140ms ease-out;
+}
+
+.detailsPopover:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+@keyframes details-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detailsPopover {
+    animation: none;
+  }
+}
+
+.detailsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.detailsHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.detailsHeading {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.detailsEyebrow {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.detailsTitle {
+  font-weight: 500;
+  margin: 0;
+  font-size: clamp(1.25rem, 2.5vw, 1.5rem);
+  overflow-wrap: anywhere;
+}
+
+.detailsTime {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-transform: capitalize;
+}
+
+.detailsGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg);
+}
+
+.detailsRow {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.detailsRow dt {
+  min-width: 4.5rem;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.detailsRow dd {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.detailsDescription {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.detailsMuted {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
+}
+
+/* Note personnelle d'une occurrence de flux : stockée dans le vault. */
+.feedNote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.feedNoteLabel {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.feedNoteHint {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
+.feedNoteInput {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  resize: vertical;
+}
+
+.feedNoteError {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+.feedNoteActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.detailsFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-hairline);
 }
 
 .formPanel {
@@ -193,7 +408,8 @@
 }
 
 .formTitle {
-  font-size: 1.125rem;
+  font-weight: 500;
+  font-size: var(--text-lg);
 }
 
 .eventForm {
@@ -211,10 +427,8 @@
 
 .titleLabel {
   color: var(--color-text-faint);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 
 .titleInput {
@@ -227,7 +441,7 @@
   color: var(--color-text);
   font: inherit;
   font-size: clamp(1.25rem, 2vw, 1.5rem);
-  font-weight: 600;
+  font-weight: 500;
   transition: border-color 0.15s ease;
 }
 
@@ -253,7 +467,7 @@
   justify-content: flex-end;
   gap: var(--space-2);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-hairline);
 }
 
 .formDeleteBtn {
@@ -297,14 +511,14 @@
 
 .label {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .input,
 .textarea {
   width: 100%;
-  min-height: 2.5rem;
+  min-height: var(--control-h);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
@@ -333,22 +547,22 @@
 
 .formError {
   color: var(--color-danger);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .info {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .notice {
   min-height: 1.25rem;
   margin: 0;
   color: var(--color-success);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .errorBanner {
@@ -371,18 +585,18 @@
 }
 
 .errorTitle {
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .errorCode {
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
   opacity: 0.85;
 }
 
 .errorDetail {
   color: var(--color-text);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .warningBlock {
@@ -394,12 +608,12 @@
   border-radius: var(--radius-md);
   background-color: var(--color-warning-bg);
   color: var(--color-warning);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .warningTitle {
   margin: 0;
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .warningList {
@@ -419,15 +633,15 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-4);
-  border: 1px dashed var(--color-border);
+  border: 1px dashed var(--color-hairline);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .emptyHint {
   color: var(--color-text-faint);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .days {
@@ -443,9 +657,10 @@
 }
 
 .dayTitle {
+  font-weight: 500;
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
   text-transform: capitalize;
 }
 
@@ -463,7 +678,7 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   background-color: var(--color-bg);
 }
@@ -482,9 +697,28 @@
   gap: var(--space-1);
 }
 
-.itemTitle {
-  font-size: 1rem;
+.itemTitleButton {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  text-align: start;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.itemTitleButton:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.itemTitleButton:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .itemMeta {
@@ -493,7 +727,7 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--color-text-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 .timeBadge {
@@ -501,8 +735,8 @@
   border: 1px solid var(--color-border);
   border-radius: 999px;
   color: var(--color-text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -517,8 +751,8 @@
   border-radius: 999px;
   background-color: var(--color-warning-bg);
   color: var(--color-warning);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: var(--text-xs);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -526,7 +760,7 @@
   display: -webkit-box;
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -553,18 +787,18 @@
 
 .confirmTitle {
   color: var(--color-danger);
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .confirmDetail {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .readOnly {
   margin: 0;
   color: var(--color-text-faint);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
 }
 
 @media (width <= 40rem) {
@@ -583,8 +817,8 @@
   border-radius: 9999px;
   background-color: #eb4d3d;
   color: #ffffff;
-  font-weight: 700;
-  font-size: 0.875rem;
+  font-weight: 600;
+  font-size: var(--text-sm);
   line-height: 1;
 }
 
@@ -597,7 +831,7 @@
   border-radius: 9999px;
   background-color: #eb4d3d;
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 1.35rem;
   line-height: 1;
 }
@@ -605,7 +839,7 @@
 .todayBadgeMini {
   background-color: #eb4d3d;
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 600;
   border-radius: 9999px;
 }
 
@@ -617,8 +851,8 @@
   height: 28px;
   border-radius: 9999px;
   color: var(--color-text);
-  font-weight: 600;
-  font-size: 0.875rem;
+  font-weight: 500;
+  font-size: var(--text-sm);
   line-height: 1;
 }
 
@@ -631,7 +865,7 @@
   border-radius: 9999px;
   background-color: var(--color-surface);
   color: var(--color-text);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 1.35rem;
   line-height: 1;
 }
@@ -645,8 +879,8 @@
   border: none;
   background: transparent;
   color: var(--color-text);
-  font-weight: 600;
-  font-size: 0.875rem;
+  font-weight: 500;
+  font-size: var(--text-sm);
   border-radius: 9999px;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -664,7 +898,7 @@
 
 .itemCompact {
   padding: var(--space-2) var(--space-3);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 /* Day View Timeline */
@@ -679,20 +913,20 @@
   align-items: center;
   gap: var(--space-3);
   padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .dayViewTitle {
   margin: 0;
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 600;
   text-transform: capitalize;
 }
 
 .dayViewSubtitle {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   text-transform: capitalize;
 }
 
@@ -702,15 +936,13 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
 }
 
 .allDayLabel {
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--color-text-faint);
 }
 
@@ -727,28 +959,28 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-hairline);
 }
 
 .timelineRow {
   display: grid;
   grid-template-columns: 56px 1fr;
   height: 48px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .timelineGutter {
   padding: var(--space-1) var(--space-2);
   color: var(--color-text-faint);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   user-select: none;
 }
 
 .timelineSlot {
   position: relative;
   padding: var(--space-1) var(--space-2);
-  border-left: 1px solid var(--color-border);
+  border-left: 1px solid var(--color-hairline);
 }
 
 .gridEventsLayer {
@@ -772,9 +1004,9 @@
   width: 100%;
   height: 100%;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
   overflow: clip;
-  padding: 2px var(--space-2);
+  padding: 2px 5px;
   border: 1px solid color-mix(in srgb, var(--accent-base) 40%, var(--color-border));
   border-left: 3px solid var(--accent-base);
   border-radius: var(--radius-sm);
@@ -803,8 +1035,9 @@ span.gridEvent {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.35;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -813,18 +1046,25 @@ span.gridEvent {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
+  line-height: 1.35;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* Pastille compacte en flux : cases du mois, ligne « journée entière » des vues multi-jours. */
+/*
+ * Pastille compacte : cases du mois, ligne « journée entière » des vues multi-jours.
+ * Une seule ligne (heure puis titre) : dans une case étroite, empiler titre, horaire et
+ * lieu rognait l'intitulé. Le lieu reste dans l'infobulle et la fiche de l'événement.
+ */
 .chipEvent {
   display: flex;
   min-width: 0;
-  flex-direction: column;
+  min-height: 1.25rem;
+  align-items: baseline;
+  gap: 4px;
   overflow: clip;
-  padding: 1px var(--space-2);
+  padding: 1px 4px;
   border: 1px solid color-mix(in srgb, var(--accent-base) 34%, var(--color-border));
   border-left: 3px solid var(--accent-base);
   border-radius: var(--radius-sm);
@@ -832,6 +1072,7 @@ span.gridEvent {
   color: var(--color-text);
   font: inherit;
   text-align: start;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -844,7 +1085,16 @@ span.chipEvent {
 }
 
 .chipEvent .gridEventTitle {
-  font-size: 0.75rem;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+}
+
+.chipEvent .gridEventMeta {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  order: -1;
 }
 
 .gridEvent:focus-visible,
@@ -882,44 +1132,47 @@ span.chipEvent {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px dashed var(--color-border);
+  border: 1px dashed var(--color-hairline);
   border-radius: var(--radius-md);
 }
 
 .outsideHoursLabel {
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--color-text-faint);
 }
 
 /* Multi-Day (3 Jours / Semaine) Timeline */
 .multiDayContainer {
   display: flex;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
+  overflow: auto;
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
+  background-color: var(--color-bg-elevated);
 }
 
 .multiDayHeaderRow {
   display: grid;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
   background-color: var(--color-surface);
 }
 
 .timelineGutterHeader {
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-hairline);
 }
 
 .multiDayHeaderCell {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: var(--space-2);
-  border-right: 1px solid var(--color-border);
+  padding: var(--space-1) var(--space-2);
+  border-right: 1px solid var(--color-hairline);
 }
 
 .multiDayHeaderCell:last-child {
@@ -927,24 +1180,24 @@ span.chipEvent {
 }
 
 .multiDayWeekday {
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--color-text-muted);
-  text-transform: uppercase;
+  text-transform: capitalize;
 }
 
 .multiDayAllDayRow {
   display: grid;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
   background-color: var(--color-bg);
-  min-height: 36px;
-  align-items: center;
+  min-height: 34px;
+  align-items: start;
 }
 
 .multiDayAllDayRow > .allDayLabel {
   padding: 0 var(--space-2);
-  border-right: 1px solid var(--color-border);
-  font-size: 0.7rem;
+  border-right: 1px solid var(--color-hairline);
+  font-size: var(--text-xs);
 }
 
 .multiDayAllDayCell {
@@ -952,7 +1205,7 @@ span.chipEvent {
   flex-direction: column;
   gap: 4px;
   padding: 4px;
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-hairline);
 }
 
 .multiDayAllDayCell:last-child {
@@ -981,7 +1234,7 @@ span.chipEvent {
 .multiDayTimelineRow {
   display: grid;
   height: 48px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .multiDaySlotCell {
@@ -990,7 +1243,7 @@ span.chipEvent {
   flex-direction: column;
   gap: 4px;
   padding: 4px;
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-hairline);
 }
 
 .multiDaySlotCell:last-child {
@@ -1001,39 +1254,42 @@ span.chipEvent {
 .monthViewContainer {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  background-color: var(--color-bg-elevated);
 }
 
 .monthWeekdayHeader {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   background-color: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .monthWeekdayCell {
   padding: var(--space-2);
   text-align: center;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--color-text-muted);
 }
 
 .monthGrid {
   display: grid;
+  /* Tous les événements du jour sont rendus : la hauteur de la semaine suit le jour
+     le plus chargé au lieu de rogner la liste. */
+  grid-auto-rows: minmax(8rem, auto);
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .monthDayCell {
-  min-width: 0;
-  min-height: 100px;
   display: flex;
+  min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  padding: var(--space-1) var(--space-2);
-  border-right: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
+  padding: 2px 4px 4px;
+  border-right: 1px solid var(--color-hairline);
+  border-bottom: 1px solid var(--color-hairline);
   background-color: var(--color-bg);
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -1053,16 +1309,17 @@ span.chipEvent {
 
 .monthDayCellHeader {
   display: flex;
+  flex: 0 0 auto;
   justify-content: flex-end;
-  margin-bottom: var(--space-1);
+  margin-bottom: 2px;
 }
 
 .monthDayNumberBtn {
   border: none;
   background: transparent;
   color: var(--color-text);
-  font-weight: 600;
-  font-size: 0.8125rem;
+  font-weight: 500;
+  font-size: var(--text-xs);
   padding: 2px 6px;
   border-radius: 9999px;
   cursor: pointer;
@@ -1075,15 +1332,15 @@ span.chipEvent {
 .monthDayEventsList {
   display: flex;
   min-width: 0;
-  flex-direction: column;
-  gap: 4px;
   flex: 1;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .moreEventsBadge {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   color: var(--color-text-faint);
-  font-weight: 600;
+  font-weight: 500;
   padding-left: var(--space-1);
 }
 
@@ -1105,7 +1362,7 @@ span.chipEvent {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   background-color: var(--color-surface);
 }
@@ -1114,8 +1371,8 @@ span.chipEvent {
   border: none;
   background: transparent;
   color: var(--color-text);
-  font-weight: 700;
-  font-size: 1rem;
+  font-weight: 600;
+  font-size: var(--text-md);
   text-align: left;
   cursor: pointer;
   padding: 0;
@@ -1134,8 +1391,8 @@ span.chipEvent {
 }
 
 .yearMiniWeekday {
-  font-size: 0.6875rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--color-text-faint);
 }
 
@@ -1160,7 +1417,7 @@ span.chipEvent {
   border: none;
   background: transparent;
   color: var(--color-text);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   border-radius: 9999px;
   cursor: pointer;
   padding: 0;
@@ -1188,13 +1445,51 @@ span.chipEvent {
   flex-direction: column;
   gap: var(--space-3);
   padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-hairline);
 }
 
 .yearSummaryTitle {
   margin: 0;
-  font-size: 1.125rem;
-  font-weight: 700;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+/* Résumé annuel compact : un bouton par mois au lieu de toutes les cartes d'événements. */
+.yearMonthsSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-2);
+}
+
+.yearMonthSummaryBtn {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.yearMonthSummaryBtn:hover {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-bg);
+}
+
+.yearMonthSummaryName {
+  font-weight: 500;
+  text-transform: capitalize;
+}
+
+.yearMonthSummaryCount {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 /* Placés en fin de feuille : ces sélecteurs composés doivent suivre `.confirmTitle`/`.confirmDetail`. */

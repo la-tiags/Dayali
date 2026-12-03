@@ -174,10 +174,10 @@ export function ReminderWidget({
           <span className={`${styles.title} ${isDone ? styles.titleDone : ""}`}>{item.title}</span>
         </div>
         {showListName && list ? (
-          <span
-            className={styles.listBadge}
-            style={list.color ? { borderColor: list.color } : undefined}
-          >
+          <span className={styles.listBadge}>
+            {list.color ? (
+              <span className={styles.listDot} style={{ backgroundColor: list.color }} />
+            ) : null}
             {list.name}
           </span>
         ) : null}

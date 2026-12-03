@@ -4,6 +4,8 @@ import { AppearanceSync } from "@/app/AppearanceSync";
 import { BootstrapGate } from "@/app/BootstrapGate";
 import { Providers } from "@/app/providers";
 import { router } from "@/app/router";
+import { DayRolloverWatcher } from "@/features/day/DayRolloverWatcher";
+import { NotificationScheduler } from "@/features/notifications/NotificationScheduler";
 import { UpdateToast } from "@/features/updates/UpdateToast";
 import { useUpdaterStore } from "@/stores/updater.store";
 
@@ -34,6 +36,8 @@ export function App() {
     <Providers>
       <BootstrapGate>
         <AppearanceSync />
+        <DayRolloverWatcher />
+        <NotificationScheduler />
         <RouterProvider router={router} />
         <UpdaterBootstrap />
       </BootstrapGate>

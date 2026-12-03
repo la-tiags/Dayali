@@ -5,7 +5,8 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  font-size: 0.875rem;
+  container-type: inline-size;
+  font-size: var(--text-sm);
 }
 
 .list {
@@ -62,7 +63,7 @@
 }
 
 .dueBadge {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   background: var(--color-surface);
   padding: 0.1rem 0.4rem;
@@ -75,11 +76,11 @@
 .todayBadge {
   border-color: var(--color-accent);
   color: var(--color-accent);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .time {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -87,7 +88,7 @@
 
 .empty {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   margin: var(--space-2) 0;
 }
 
@@ -123,7 +124,7 @@
 .eventTime {
   flex-shrink: 0;
   color: var(--color-text-muted);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -139,7 +140,7 @@
 .eventLocation {
   margin: 0;
   color: var(--color-text-faint);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
@@ -154,8 +155,8 @@
   border: 1px solid var(--color-accent);
   border-radius: 999px;
   color: var(--color-accent);
-  font-size: 0.6875rem;
-  font-weight: 700;
+  font-size: var(--text-xs);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -171,6 +172,13 @@
   text-align: center;
 }
 
+.listDot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+}
+
 .dayDoneIcon {
   display: inline-flex;
   align-items: center;
@@ -180,21 +188,19 @@
   border-radius: 999px;
   background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent-strong);
-  font-size: 1.9rem;
-  line-height: 1;
 }
 
 .dayDoneTitle {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: var(--text-md);
+  font-weight: 500;
 }
 
 .dayDoneHint {
   max-inline-size: 30ch;
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   line-height: 1.45;
 }
 
@@ -219,15 +225,13 @@
 
 .currentBadge {
   color: var(--color-accent);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 
 .currentTime {
   color: var(--color-text-muted);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -235,15 +239,15 @@
 .currentTitle {
   margin: 0;
   color: var(--color-text);
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .currentLocation {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
@@ -283,10 +287,8 @@
   margin: 0;
   padding: 0 var(--space-2);
   color: var(--color-text-faint);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 
 .groupList {
@@ -318,14 +320,14 @@
 }
 
 .listBadge {
-  max-width: 6rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 7rem;
   flex-shrink: 0;
   overflow: hidden;
-  padding: 0.1rem 0.4rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
   color: var(--color-text-faint);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -334,5 +336,13 @@
   border-color: var(--color-danger-border);
   background-color: var(--color-danger-bg);
   color: var(--color-danger);
-  font-weight: 600;
+  font-weight: 500;
+}
+
+/* Un widget étroit garde l'essentiel : titre et heure, sans lieu ni pastille de liste. */
+@container (max-width: 20rem) {
+  .listBadge,
+  .eventLocation {
+    display: none;
+  }
 }

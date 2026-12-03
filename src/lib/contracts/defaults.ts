@@ -68,6 +68,9 @@ export const MOCK_DEFAULT_CONFIG: Config = {
   notifications: {
     lateNight: { enabled: true, afterHour: 23 },
     dueReminders: { enabled: false },
+    dayStart: { enabled: false, hour: 8 },
+    events: { enabled: false, minutesBefore: 10 },
+    reminders: { enabled: false, digestHour: 18 },
   },
   appearance: {
     theme: "auto",

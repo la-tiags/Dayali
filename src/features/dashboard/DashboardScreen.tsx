@@ -16,6 +16,7 @@ import {
   EndOfDayTransition,
 } from "../../components/layout/EndOfDayTransition";
 import { Button } from "../../components/ui/Button";
+import { Icon } from "../../components/ui/Icon";
 import type { Config, ReminderList, WidgetPlacement } from "../../lib/contracts/types";
 import {
   clampLayout,
@@ -26,6 +27,7 @@ import {
 } from "../../lib/dashboardLayout";
 import { CalendarWidget } from "../widgets/CalendarWidget";
 import { ReminderWidget } from "../widgets/ReminderWidget";
+import { AddWidgetMenu } from "./AddWidgetMenu";
 import styles from "./DashboardScreen.module.css";
 
 /** Vues d'agenda proposées à la création d'un widget (une par période utile). */
@@ -61,12 +63,6 @@ const MODULE_LABEL: Record<WidgetPlacement["module"], string> = {
   journal: "Journal",
   projects: "Projets",
 };
-
-const AGENDA_MENU_ITEMS: readonly { view: AgendaWidgetView; label: string }[] = [
-  { view: "day", label: "📅 Aujourd'hui" },
-  { view: "week", label: "🗓️ 7 jours" },
-  { view: "month", label: "🗓️ 30 jours" },
-];
 
 const RESIZE_KEYS: Record<string, readonly [number, number]> = {
   ArrowRight: [1, 0],
@@ -179,7 +175,6 @@ export function DashboardScreen({
   const navigate = useNavigate();
   const rowHeight = config.dashboard.rowHeight;
   const gridRef = useRef<HTMLDivElement>(null);
-  const [showAddMenu, setShowAddMenu] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
 
   const handleNavigateToEndOfDay = () => {
@@ -564,80 +559,10 @@ export function DashboardScreen({
             onClick={handleNavigateToEndOfDay}
             aria-label="Fin de journée"
           >
-            <span className={styles.endOfDayIcon} aria-hidden="true">
-              🌙
-            </span>
+            <Icon name="moon" className={styles.endOfDayIcon} />
             <span>Fin de journée</span>
           </button>
-          {onAddWidget ? (
-            <div className={styles.addMenuContainer}>
-              <Button
-                variant="primary"
-                onClick={() => setShowAddMenu((prev) => !prev)}
-                aria-expanded={showAddMenu}
-              >
-                + Ajouter un widget
-              </Button>
-              {showAddMenu ? (
-                <div className={styles.addMenuDropdown} role="menu">
-                  {AGENDA_MENU_ITEMS.map(({ view, label }) => (
-                    <button
-                      key={view}
-                      type="button"
-                      className={styles.addMenuItem}
-                      role="menuitem"
-                      onClick={() => {
-                        setShowAddMenu(false);
-                        onAddWidget({ type: "agenda", view });
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={styles.addMenuItem}
-                    role="menuitem"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      onAddWidget({ type: "reminders-all" });
-                    }}
-                  >
-                    📋 Toutes les tâches
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.addMenuItem}
-                    role="menuitem"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      onAddWidget({ type: "reminders-today" });
-                    }}
-                  >
-                    ☀️ Ma journée
-                  </button>
-                  {reminderLists.map((list) => (
-                    <button
-                      key={list.id}
-                      type="button"
-                      className={styles.addMenuItem}
-                      role="menuitem"
-                      onClick={() => {
-                        setShowAddMenu(false);
-                        onAddWidget({
-                          type: "reminders-list",
-                          listId: list.id,
-                          listName: list.name,
-                        });
-                      }}
-                    >
-                      🏷️ {list.name}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          {onAddWidget ? <AddWidgetMenu lists={reminderLists} onAdd={onAddWidget} /> : null}
         </div>
       </section>
     );
@@ -670,80 +595,12 @@ export function DashboardScreen({
               onClick={handleNavigateToEndOfDay}
               aria-label="Fin de journée"
             >
-              <span className={styles.endOfDayIcon} aria-hidden="true">
-                🌙
-              </span>
+              <Icon name="moon" className={styles.endOfDayIcon} />
               <span>Fin de journée</span>
             </button>
           )}
           {onAddWidget && isEditing ? (
-            <div className={styles.addMenuContainer}>
-              <Button
-                variant="primary"
-                onClick={() => setShowAddMenu((prev) => !prev)}
-                aria-expanded={showAddMenu}
-              >
-                + Ajouter un widget
-              </Button>
-              {showAddMenu ? (
-                <div className={styles.addMenuDropdown} role="menu">
-                  {AGENDA_MENU_ITEMS.map(({ view, label }) => (
-                    <button
-                      key={view}
-                      type="button"
-                      className={styles.addMenuItem}
-                      role="menuitem"
-                      onClick={() => {
-                        setShowAddMenu(false);
-                        onAddWidget({ type: "agenda", view });
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={styles.addMenuItem}
-                    role="menuitem"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      onAddWidget({ type: "reminders-all" });
-                    }}
-                  >
-                    📋 Toutes les tâches
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.addMenuItem}
-                    role="menuitem"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      onAddWidget({ type: "reminders-today" });
-                    }}
-                  >
-                    ☀️ Ma journée
-                  </button>
-                  {reminderLists.map((list) => (
-                    <button
-                      key={list.id}
-                      type="button"
-                      className={styles.addMenuItem}
-                      role="menuitem"
-                      onClick={() => {
-                        setShowAddMenu(false);
-                        onAddWidget({
-                          type: "reminders-list",
-                          listId: list.id,
-                          listName: list.name,
-                        });
-                      }}
-                    >
-                      🏷️ {list.name}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            <AddWidgetMenu lists={reminderLists} onAdd={onAddWidget} />
           ) : null}
         </div>
       </header>

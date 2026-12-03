@@ -4,7 +4,7 @@ import { photoOfTheDay } from "../assets/home/photos";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import type { CarryOverDecision } from "../features/today/CarryOverActions";
 import { TodayScreen } from "../features/today/TodayScreen";
-import { addDays } from "../lib/agenda";
+import { resolveCarryOver } from "../lib/carryOver";
 import type { Reminder } from "../lib/contracts/types";
 import { dayOfYear, formatLocalDate, isDayStarted, logicalDay } from "../lib/day";
 import {
@@ -14,7 +14,6 @@ import {
   preloadImage,
   readCachedHomePhoto,
 } from "../lib/home-photos";
-import { getIpc } from "../lib/ipc";
 import { filterForMaJournee } from "../lib/reminders";
 import { resolveTimeZone, systemTimeZone } from "../lib/time";
 import { useClock } from "../lib/useClock";
@@ -152,11 +151,19 @@ export function TodayRoute() {
     navigate(location.pathname, { replace: true, state: null });
   }, [location.pathname, navigate, reviewHomeRequested]);
 
-  /** Journée déjà démarrée au premier rendu : un rechargement doit ouvrir le dashboard. */
-  const initiallyStartedRef = useRef<boolean | null>(null);
-  if (config && dayState && initiallyStartedRef.current === null) {
-    initiallyStartedRef.current = startedToday;
+  /**
+   * Journée déjà démarrée au premier rendu : un rechargement doit ouvrir le
+   * dashboard. La valeur est mémorisée **avec sa date** : au passage à une
+   * nouvelle journée, l'accueil redevient légitime même si l'application est
+   * restée ouverte toute la nuit.
+   */
+  const initialDayRef = useRef<{ logicalDate: string; started: boolean } | null>(null);
+  if (config && dayState && logicalDate) {
+    if (!initialDayRef.current || initialDayRef.current.logicalDate !== logicalDate) {
+      initialDayRef.current = { logicalDate, started: startedToday };
+    }
   }
+  const initiallyStarted = initialDayRef.current?.started === true;
 
   /** Ne jamais redémarrer une journée déjà démarrée (SPEC §6). */
   const handleStartDay = useCallback(async () => {
@@ -177,15 +184,7 @@ export function TodayRoute() {
   const handleResolveCarryOver = useCallback(
     async (reminder: Reminder, decision: CarryOverDecision) => {
       if (!logicalDate) return;
-      const ref = await getIpc().reminderFileRef({ id: reminder.id });
-      await getIpc().reminderReport({
-        reminderId: reminder.id,
-        action: decision.action,
-        ...(decision.action === "replan" ? { newDueDate: decision.newDueDate } : {}),
-        expected: ref.hash,
-        sourceDay: addDays(logicalDate, -1),
-        logicalDay: logicalDate,
-      });
+      await resolveCarryOver(reminder, decision, logicalDate);
       await refreshDayState();
       await loadReminders(filterForMaJournee());
     },
@@ -205,10 +204,10 @@ export function TodayRoute() {
    * jour est chargé sans attendre une seconde action, comme les rappels.
    */
   useEffect(() => {
-    if (initiallyStartedRef.current !== true) return;
+    if (!initiallyStarted) return;
     if (!logicalDate) return;
     void loadAgenda({ from: logicalDate, to: logicalDate });
-  }, [loadAgenda, logicalDate]);
+  }, [initiallyStarted, loadAgenda, logicalDate]);
 
   const banners = (
     <StatusBanners
@@ -231,7 +230,7 @@ export function TodayRoute() {
     );
   }
 
-  if (initiallyStartedRef.current === true && !reviewHomeRef.current) {
+  if (initiallyStarted && !reviewHomeRef.current) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -277,6 +276,7 @@ export function TodayRoute() {
 
   return (
     <TodayScreen
+      key={logicalDate}
       now={now}
       timeZone={timeZone}
       locale={config.locale}

@@ -257,31 +257,31 @@ test.describe("Dayali Screenshots & A11y Generation", () => {
     await checkA11y(page, "Calendrier");
 
     // Vue Jour
-    const dayViewBtn = page.getByRole("tab", { name: "Jour", exact: true });
+    const dayViewBtn = page.getByRole("button", { name: "Jour", exact: true });
     await expect(dayViewBtn).toBeVisible();
     await dayViewBtn.click({ force: true });
     await page.waitForTimeout(500);
-    await expect(dayViewBtn).toHaveAttribute("aria-selected", "true");
+    await expect(dayViewBtn).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('[data-testid="calendar-grid"]')).toBeVisible();
     await page.screenshot({ path: path.join(outDir, `07-calendrier-jour${suffix}.png`), fullPage: true });
     await checkA11y(page, "Calendrier Jour");
 
     // Vue Semaine
-    const weekViewBtn = page.getByRole("tab", { name: "Semaine", exact: true });
+    const weekViewBtn = page.getByRole("button", { name: "Semaine", exact: true });
     await expect(weekViewBtn).toBeVisible();
     await weekViewBtn.click({ force: true });
     await page.waitForTimeout(500);
-    await expect(weekViewBtn).toHaveAttribute("aria-selected", "true");
+    await expect(weekViewBtn).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('[data-testid="calendar-grid"]')).toBeVisible();
     await page.screenshot({ path: path.join(outDir, `07-calendrier-semaine${suffix}.png`), fullPage: true });
     await checkA11y(page, "Calendrier Semaine");
 
     // Vue Mois
-    const monthViewBtn = page.getByRole("tab", { name: "Mois", exact: true });
+    const monthViewBtn = page.getByRole("button", { name: "Mois", exact: true });
     await expect(monthViewBtn).toBeVisible();
     await monthViewBtn.click({ force: true });
     await page.waitForTimeout(500);
-    await expect(monthViewBtn).toHaveAttribute("aria-selected", "true");
+    await expect(monthViewBtn).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('[data-testid="calendar-grid"]')).toBeVisible();
     await page.screenshot({ path: path.join(outDir, `07-calendrier-mois${suffix}.png`), fullPage: true });
     await checkA11y(page, "Calendrier Mois");

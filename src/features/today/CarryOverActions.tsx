@@ -1,14 +1,13 @@
 import { useId, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { addDays } from "../../lib/agenda";
+import type { CarryOverDecision } from "../../lib/carryOver";
 import type { LocalDate, Reminder } from "../../lib/contracts/types";
 import { normalizeIpcError, userMessage } from "../../lib/ipc/errors";
 import styles from "./TodayScreen.module.css";
 
 /** Décision prise depuis l'accueil pour un reste de la journée non fermée. */
-export type CarryOverDecision =
-  | { readonly action: "replan"; readonly newDueDate: LocalDate }
-  | { readonly action: "abandon" };
+export type { CarryOverDecision };
 
 export interface CarryOverActionsProps {
   reminder: Reminder;
@@ -49,6 +48,15 @@ export function CarryOverActions({ reminder, logicalDate, onResolve }: CarryOver
 
   return (
     <div className={styles.carryActions}>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={pending}
+        aria-label={label("Marquer comme terminée")}
+        onClick={() => void run({ action: "done" })}
+      >
+        Terminée
+      </Button>
       <Button
         size="sm"
         variant="primary"

@@ -5,6 +5,8 @@ import type {
   ConfigSnapshot,
   DayState,
   FeedAddInput,
+  FeedNote,
+  FeedNotesResult,
   FeedStatus,
   FileRef,
   LocalCalendarEvent,
@@ -20,6 +22,8 @@ import type {
   CalendarListInput,
   CalendarSaveInput,
   ConfigPatchInput,
+  FeedNoteDeleteInput,
+  FeedNoteSaveInput,
   HomePhoto,
   IpcApi,
   ReminderDeleteInput,
@@ -93,6 +97,17 @@ export const tauriIpc: IpcApi = {
 
   calendarFeedRefresh: (input) =>
     invoke<CalendarFeed[]>("calendar_feed_refresh", { feedId: input?.feedId ?? null }),
+
+  calendarFeedNoteList: () => invoke<FeedNotesResult>("calendar_feed_note_list"),
+
+  calendarFeedNoteSave: (input: FeedNoteSaveInput) =>
+    invoke<FeedNote>("calendar_feed_note_save", {
+      note: input.note,
+      expected: input.expected,
+    }),
+
+  calendarFeedNoteDelete: (input: FeedNoteDeleteInput) =>
+    invoke<void>("calendar_feed_note_delete", { key: input.key, expected: input.expected }),
 
   reminderList: (input) => invoke<Reminder[]>("reminder_list", input ? { filter: input } : {}),
 
