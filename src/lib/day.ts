@@ -79,3 +79,6 @@ export function greetingFor(hour: number): string {
   if (hour < 22) return "Bonsoir";
   return "Bonne nuit";
 }
+
+/** Début de journée par défaut (SPEC §6) : 4 h du matin. */
+export const DEFAULT_DAY_START_HOUR = 4;

@@ -8,7 +8,7 @@ import { StatusBanners } from "../../components/ui/StatusBanners";
 import { addDays } from "../../lib/agenda";
 import { clearEndOfDayDraft } from "../../lib/contracts/end-of-day-draft";
 import type { LocalDate } from "../../lib/contracts/types";
-import { dayOfYear, formatLocalDate, logicalDay } from "../../lib/day";
+import { DEFAULT_DAY_START_HOUR, dayOfYear, formatLocalDate, logicalDay } from "../../lib/day";
 import {
   clearEndOfDayStatus,
   markEndOfDayCompleted,
@@ -100,11 +100,16 @@ export function EndOfDayScreen({
   const resolvedZone = resolveTimeZone(injectedTimeZone ?? systemTimeZone());
   const timeZone = resolvedZone.timeZone;
   const locale = injectedLocale ?? config?.locale ?? "fr-FR";
-  const logicalDate =
-    injectedLogicalDate ??
-    (config && dayState
-      ? logicalDay(effectiveNow, config.dayStartHour, timeZone)
-      : formatLocalDate(effectiveNow, timeZone));
+  // Figée à l'ouverture de l'écran : si la journée logique change pendant le bilan (passage de
+  // `dayStartHour`), la soirée en cours reste celle d'hier jusqu'au bout. DayRolloverWatcher
+  // n'ouvre la journée suivante qu'une fois cet écran quitté.
+  const [logicalDate] = useState<LocalDate>(
+    () =>
+      injectedLogicalDate ??
+      (config && dayState
+        ? logicalDay(effectiveNow, config.dayStartHour, timeZone)
+        : formatLocalDate(effectiveNow, timeZone)),
+  );
   const daySeed = dayOfYear(effectiveNow, timeZone);
   const bundledPhoto = photoOfTheDay(daySeed);
   const cachedPhoto = readCachedHomePhoto(logicalDate);
@@ -118,7 +123,7 @@ export function EndOfDayScreen({
     machineId: vault?.machineId ?? "machine",
     logicalDate,
     tomorrow,
-    dayStartHour: config?.dayStartHour ?? 0,
+    dayStartHour: config?.dayStartHour ?? DEFAULT_DAY_START_HOUR,
     timeZone,
   });
 

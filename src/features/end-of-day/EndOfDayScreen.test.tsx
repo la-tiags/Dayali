@@ -317,6 +317,29 @@ describe("EndOfDayScreen", () => {
     expect(screen.getByRole("list", { name: "Progression" })).toBeInTheDocument();
   });
 
+  it("garde la date de la soirée quand le jour logique change pendant le bilan", async () => {
+    await seed([MOCK_REMINDER]);
+    const { rerender } = render(
+      <MemoryRouter>
+        <EndOfDayScreen now={NOW} timeZone="Europe/Paris" locale="fr-FR" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/mardi 27 octobre 2026/)).toBeInTheDocument();
+
+    // Le lendemain matin (passage de `dayStartHour`) : la soirée en cours reste celle d'hier.
+    rerender(
+      <MemoryRouter>
+        <EndOfDayScreen
+          now={new Date("2026-10-28T09:00:00.000Z")}
+          timeZone="Europe/Paris"
+          locale="fr-FR"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/mardi 27 octobre 2026/)).toBeInTheDocument();
+    expect(screen.queryByText(/mercredi 28 octobre 2026/)).toBeNull();
+  });
+
   it("n'affiche aucun texte « chargement » pendant le chargement", async () => {
     await seed([MOCK_REMINDER]);
     renderScreen();
