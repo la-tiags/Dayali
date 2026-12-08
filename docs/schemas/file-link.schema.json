@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/file-link.schema.json",
+  "title": "Dayali — lien d'un fichier de projet",
+  "description": "Emplacement : projects/<projectId>/links/<fileId>.json. Un fichier par fichier lié. La copie du vault est la référence ; machinePaths mémorise les originaux par machine (union lors des conflits, voir PLAN §4.11). Plusieurs machines peuvent être origine ; chaque original est vérifié par hash avant d'être utilisé comme miroir.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "fileId",
+    "projectId",
+    "displayName",
+    "kind",
+    "mimeType",
+    "vaultPath",
+    "size",
+    "hash",
+    "mtime",
+    "syncState",
+    "lastCompleteVersion",
+    "machinePaths",
+    "branches",
+    "conflict",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "fileId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+    "projectId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId" },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Nom affiché, y compris l'extension. Peut différer du nom stocké en cas de collision (suffixe « (2) »)."
+    },
+    "kind": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/fileKind" },
+    "mimeType": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[-\\w.+]+/[-\\w.+]+$", "maxLength": 127 },
+        { "type": "null" }
+      ]
+    },
+    "vaultPath": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath",
+      "description": "Chemin de la copie de référence dans le vault (projects/<projectId>/files/...)."
+    },
+    "size": { "type": "integer", "minimum": 0, "description": "Taille de la copie du vault au dernier état cohérent." },
+    "hash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256", "description": "Hash de la dernière version synchronisée (référence de comparaison)." },
+    "mtime": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp", "description": "mtime de la copie du vault au dernier état cohérent." },
+    "syncState": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/syncState" },
+    "lastCompleteVersion": {
+      "oneOf": [
+        { "$ref": "#/$defs/versionRef" },
+        { "type": "null" }
+      ],
+      "description": "Dernière version complète connue, utilisée pour ouvrir en lecture seule un fichier incomplet. null uniquement avant le premier import terminé."
+    },
+    "machinePaths": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+      "additionalProperties": { "$ref": "#/$defs/machinePath" },
+      "description": "machineId → chemin local. Chaque machine ne modifie que sa propre entrée ; la fusion inter-machines fait l'union des clés."
+    },
+    "branches": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/branch" },
+      "description": "Branches créées par « Modifier quand même » sur un fichier incomplet ou en conflit. Jamais d'écrasement."
+    },
+    "conflict": {
+      "oneOf": [
+        { "$ref": "#/$defs/conflict" },
+        { "type": "null" }
+      ]
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" }
+  },
+  "$defs": {
+    "versionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["versionId", "hash", "size", "createdAt", "machineId", "storedPath"],
+      "properties": {
+        "versionId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "hash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 },
+        "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+        "storedPath": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath" }
+      }
+    },
+    "machinePath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "isOrigin", "lastSeenAt", "lastSyncedHash"],
+      "properties": {
+        "path": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+        "isOrigin": {
+          "type": "boolean",
+          "description": "true = original de l'utilisateur sur cette machine, candidat au miroir bidirectionnel. Plusieurs machines peuvent être origine ; chaque original valide est vérifié par son hash avant réconciliation (PLAN §4.3)."
+        },
+        "lastSeenAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "lastSyncedHash": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+            { "type": "null" }
+          ],
+          "description": "Dernier hash du fichier local observé en état synchronisé pour CETTE machine, ou null si jamais vérifié. Ce n'est PAS une seconde baseline : la référence unique reste link.hash. Il sert uniquement à distinguer un original modifié (hash courant ≠ lastSyncedHash) d'un original simplement en retard (hash courant == lastSyncedHash ≠ link.hash), afin qu'un miroir hors ligne ne déclenche ni version ni conflit à son retour (PLAN §4.3, anti-ping-pong)."
+        }
+      }
+    },
+    "branch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branchId", "fromVersionId", "createdAt", "machineId", "vaultPath", "hash", "size", "note"],
+      "properties": {
+        "branchId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "fromVersionId": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+            { "type": "null" }
+          ]
+        },
+        "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+        "vaultPath": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath" },
+        "hash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 500,
+          "description": "Commentaire de création de la branche. Requis-nullable : la clé est toujours présente et vaut null quand il n'y a pas de commentaire (PLAN §2.4)."
+        }
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["detectedAt", "reason", "candidates"],
+      "description": "Conflit détecté : aucune écriture n'est faite avant le choix de l'utilisateur ; tous les contenus candidats sont conservés. check() est en lecture seule et ne fait que décrire cet état ; reconcile() écrit l'état mais jamais une résolution implicite.",
+      "properties": {
+        "detectedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "reason": {
+          "type": "string",
+          "enum": ["both-changed", "hash-mismatch", "missing-baseline"],
+          "description": "both-changed=la copie et au moins un original diffèrent de link.hash, ou ≥ 2 hash distincts divergent ; hash-mismatch=hash courant ≠ hash attendu sans transfert ; missing-baseline=aucune référence commune fiable après la fin du premier import."
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/candidate" },
+          "description": "Une entrée pour la copie du vault + une seule entrée par hash distinct différent de link.hash. Deux machines qui partagent exactement le même contenu ne produisent donc qu'un candidat (machineId/path désignent une machine représentative ; l'attribution complète est recalculée par check dans SyncCheck.mirrors[]). Aucun plafond arbitraire ; chaque candidat est snapshoté en version immuable avant toute résolution (PLAN §4.3, §6(e))."
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["side", "machineId", "path", "versionId", "hash", "size", "mtime"],
+      "properties": {
+        "side": { "type": "string", "enum": ["vault", "mirror"] },
+        "machineId": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+            { "type": "null" }
+          ]
+        },
+        "path": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Chemin relatif pour une candidate vault, absolu pour une candidate mirror (voir allOf)."
+        },
+        "versionId": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+            { "type": "null" }
+          ]
+        },
+        "hash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 },
+        "mtime": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "side": { "const": "vault" } }, "required": ["side"] },
+          "then": {
+            "properties": {
+              "path": {
+                "oneOf": [
+                  { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "side": { "const": "mirror" } }, "required": ["side"] },
+          "then": {
+            "properties": {
+              "path": {
+                "oneOf": [
+                  { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

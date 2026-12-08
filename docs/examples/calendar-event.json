@@ -1,0 +1,23 @@
+{
+  "id": "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d",
+  "uid": "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d@dayali.local",
+  "calendarId": "local",
+  "title": "Point projet Dayali",
+  "description": "Revue des schémas du vault et du plan technique.\nPrévoir les questions bloquantes.",
+  "location": "Visioconférence",
+  "allDay": false,
+  "start": {
+    "dateTime": "2026-10-27T08:30:00.000Z",
+    "timeZone": "Europe/Paris"
+  },
+  "end": {
+    "dateTime": "2026-10-27T09:30:00.000Z",
+    "timeZone": "Europe/Paris"
+  },
+  "projectId": "refonte-site--3fa9c2d1",
+  "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+  "createdAt": "2026-10-25T14:00:00.000Z",
+  "updatedAt": "2026-10-26T18:45:00.000Z",
+  "sequence": 2,
+  "status": "confirmed"
+}

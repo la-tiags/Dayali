@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/machine-local.schema.json",
+  "title": "Dayali — état local d'installation (hors vault)",
+  "description": "Emplacement : machine.json hors du vault, dans le dossier de configuration de l'application (PLAN §4.10). Ce fichier n'est JAMAIS synchronisé avec le vault. Il porte l'identité autoritaire de l'installation et la mémoire du dernier vault ouvert. Le schéma s'appelle « machine-local » parce que « machine.schema.json » désigne déjà le fichier .dayali/machines/<machineId>.json du vault. Un seul vault est actif à la fois ; recentVaults sert uniquement à rouvrir un vault, jamais à en ouvrir plusieurs en parallèle.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "machineId", "createdAt", "lastVaultPath", "recentVaults"],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "machineId": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId",
+      "description": "Identité autoritaire de l'installation. Le fichier .dayali/machines/<machineId>.json du vault porte le même identifiant : un vault copié d'une machine à l'autre reste la même machine (voir PLAN §4.2 et §4.10)."
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "lastVaultPath": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+        { "type": "null" }
+      ],
+      "description": "Chemin absolu local du dernier vault ouvert avec succès, null tant qu'aucun vault n'a été ouvert. Mis à jour atomiquement à chaque vault_open réussi ; ne figure ni dans config.json ni dans .dayali/machines/<machineId>.json. Exemples : macOS /Users/alice/Documents/Dayali ; Windows C:\\\\Users\\\\alice\\\\Documents\\\\Dayali ; Linux /home/alice/Dayali. Un chemin n'est jamais interprété sur une autre machine."
+    },
+    "recentVaults": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+      "description": "Vaults récemment ouverts, du plus récent au plus ancien, chemins absolus locaux. Au plus 10 entrées ; une nouvelle ouverture place son chemin en tête et tronque la fin. L'application propose cette liste au lancement, sans ouvrir de vault automatiquement en cas d'échec du dernier chemin. Invariant Rust (non exprimable ici) : si lastVaultPath != null, il est égal à recentVaults[0]."
+    }
+  }
+}

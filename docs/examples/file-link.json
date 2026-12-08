@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "fileId": "0199a1b2-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+  "projectId": "refonte-site--3fa9c2d1",
+  "displayName": "specs.docx",
+  "kind": "binary",
+  "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "vaultPath": "projects/refonte-site--3fa9c2d1/files/specs.docx",
+  "size": 184320,
+  "hash": "32c797da07c4d8590b6f3a46659c989d45e9bf40244acc4f0ec615d3908aaab7",
+  "mtime": "2026-10-26T06:48:03.000Z",
+  "syncState": "synced",
+  "lastCompleteVersion": {
+    "versionId": "0199a1b2-5e6f-7a80-9b2c-3d4e5f6a7b8c",
+    "hash": "32c797da07c4d8590b6f3a46659c989d45e9bf40244acc4f0ec615d3908aaab7",
+    "size": 184320,
+    "createdAt": "2026-10-26T06:48:03.000Z",
+    "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+    "storedPath": ".dayali/versions/0199a1b2-4d5e-7f60-8a1b-2c3d4e5f6a7b/0199a1b2-5e6f-7a80-9b2c-3d4e5f6a7b8c.docx"
+  },
+  "machinePaths": {
+    "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b": {
+      "path": "/Users/tiago/Documents/Refonte/specs.docx",
+      "isOrigin": true,
+      "lastSeenAt": "2026-10-26T21:42:00.000Z",
+      "lastSyncedHash": "32c797da07c4d8590b6f3a46659c989d45e9bf40244acc4f0ec615d3908aaab7"
+    },
+    "0199a1b2-3c4d-7e5f-9bcd-1a2b3c4d5e6f": {
+      "path": "C:\\Users\\tiago\\Documents\\Refonte\\specs.docx",
+      "isOrigin": true,
+      "lastSeenAt": "2026-10-25T18:12:00.000Z",
+      "lastSyncedHash": "32c797da07c4d8590b6f3a46659c989d45e9bf40244acc4f0ec615d3908aaab7"
+    }
+  },
+  "branches": [],
+  "conflict": null,
+  "createdAt": "2026-10-26T06:48:03.000Z",
+  "updatedAt": "2026-10-26T21:42:00.000Z"
+}

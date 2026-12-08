@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "quotes": [
+    {
+      "id": "0199a1b2-e7f8-73b9-9eb5-2a3b4c5d6e7f",
+      "text": "Ce qui se conçoit bien s'énonce clairement.",
+      "author": "Nicolas Boileau",
+      "source": null,
+      "pinned": true,
+      "createdAt": "2026-10-21T08:00:00.000Z",
+      "updatedAt": "2026-10-21T08:00:00.000Z",
+      "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+      "deletedAt": null
+    },
+    {
+      "id": "0199a1b2-a1b2-75db-8ad7-4c5d6e7f8091",
+      "text": "La simplicité est la sophistication suprême.",
+      "author": "Léonard de Vinci",
+      "source": "https://example.org/citations/simplicite",
+      "pinned": false,
+      "createdAt": "2026-10-24T18:12:00.000Z",
+      "updatedAt": "2026-10-24T18:12:00.000Z",
+      "machineId": "0199a1b2-3c4d-7e5f-9bcd-1a2b3c4d5e6f",
+      "deletedAt": null
+    }
+  ]
+}

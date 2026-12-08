@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/reminder.schema.json",
+  "title": "Dayali — rappel",
+  "description": "Emplacement : reminders/<reminderId>.json. Un fichier par rappel (choix JSON justifié dans PLAN §4.5). Les listes sont dans reminders/lists/<listId>.json. « Ma journée » est une vue calculée, pas un fichier.",
+  "type": "object",
+  "additionalProperties": true,
+  "description": "Le lecteur accepte les propriétés inconnues pour préserver les fichiers d'autres versions. Toute écriture valide uniquement les propriétés connues du présent schéma et ne supprime jamais les propriétés inconnues.",
+  "required": [
+    "schemaVersion",
+    "id",
+    "listId",
+    "title",
+    "notes",
+    "status",
+    "dueDate",
+    "dueTime",
+    "dueTimeZone",
+    "projectId",
+    "completedAt",
+    "recurrence",
+    "sortKey",
+    "createdAt",
+    "updatedAt",
+    "machineId"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "id": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+    "listId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "notes": {
+      "type": ["string", "null"],
+      "maxLength": 20000,
+      "description": "Markdown libre. Jamais rendu avec du HTML brut (sanitization obligatoire)."
+    },
+    "status": { "type": "string", "enum": ["open", "done", "cancelled", "abandoned"] },
+    "dueDate": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+        { "type": "null" }
+      ],
+      "description": "Date d'échéance civile locale. null = rappel sans date (« un jour »)."
+    },
+    "dueTime": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localTime" },
+        { "type": "null" }
+      ]
+    },
+    "dueTimeZone": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timeZone" },
+        { "type": "null" }
+      ],
+      "description": "Fuseau dans lequel dueTime est exprimé. Obligatoire si dueTime est renseigné."
+    },
+    "projectId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId" },
+        { "type": "null" }
+      ],
+      "description": "Toujours autorisé dans le modèle (SPEC §2), même si l'UI V1 ne l'expose pas."
+    },
+    "abandonedAt": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        { "type": "null" }
+      ],
+      "description": "Horodatage UTC d'abandon. Optionnel pour compatibilité descendante ; son absence ne déclenche aucune migration."
+    },
+    "completedAt": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        { "type": "null" }
+      ]
+    },
+    "recurrence": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/recurrence" }
+      ],
+      "description": "Réservé V2 : le writer V1 écrit toujours null, le reader tolère un objet (il l'ignore). Aucune occurrence n'est générée en V1."
+    },
+    "sortKey": {
+      "type": ["string", "null"],
+      "maxLength": 64,
+      "description": "Clé de tri lexicographique (type LexoRank) pour l'ordre manuel dans une liste."
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "machineId": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId",
+      "description": "Machine du dernier écrit."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "dueTime": { "type": "string" } },
+        "required": ["dueTime"]
+      },
+      "then": {
+        "properties": {
+          "dueDate": { "type": "string" },
+          "dueTimeZone": { "type": "string" }
+        },
+        "required": ["dueDate", "dueTimeZone"]
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "const": "done" } },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": { "completedAt": { "type": "string" } },
+        "required": ["completedAt"]
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "enum": ["open", "cancelled", "abandoned"] } },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": { "completedAt": { "type": "null" } }
+      }
+    }
+  ],
+  "$defs": {
+    "recurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frequency", "interval", "weekdays", "untilDate", "count", "timeZone"],
+      "description": "Modèle préparé pour V2. Ne pas activer en V1.",
+      "properties": {
+        "frequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "yearly"] },
+        "interval": { "type": "integer", "minimum": 1, "maximum": 365, "default": 1 },
+        "weekdays": {
+          "type": "array",
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1, "maximum": 7 },
+          "description": "ISO 8601 : 1=lundi … 7=dimanche. Pertinent pour weekly."
+        },
+        "untilDate": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ]
+        },
+        "count": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "timeZone": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timeZone" }
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/project-index.schema.json",
+  "title": "Dayali — front-matter de projects/<projectId>/index.md",
+  "description": "Le front-matter YAML de index.md, converti en JSON pour validation. Le corps markdown (notes + to-do en cases à cocher) n'est pas validé par ce schéma. Un seul index.md par projet : les conflits d'édition se résolvent en gardant les deux versions (PLAN §4.6 et §4.11).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "order",
+    "status",
+    "description",
+    "tags",
+    "color",
+    "pinned",
+    "createdAt",
+    "updatedAt",
+    "machineId"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "id": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId",
+      "description": "Identifiant immuable <slug>--<8 hex>, identique au nom du dossier projects/<projectId>/. Ne change jamais, même après renommage."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Nom affiché, librement modifiable. Seul champ modifié par un renommage ; il fait foi pour l'affichage."
+    },
+    "order": { "type": "integer", "minimum": 0, "maximum": 100000 },
+    "status": { "type": "string", "enum": ["active", "paused", "done", "archived"] },
+    "description": { "type": ["string", "null"], "maxLength": 500 },
+    "tags": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+    },
+    "color": {
+      "type": ["string", "null"],
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "pinned": { "type": "boolean", "default": false },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" }
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 2,
+  "dayStartHour": 4,
+  "openDashboardOnLaunch": false,
+  "locale": "fr-FR",
+  "weekStartsOn": 1,
+  "dashboard": {
+    "columns": 12,
+    "rowHeight": 40,
+    "widgets": [
+      {
+        "id": "0199a1b2-a3b4-7fc5-9a71-8c9d0e1f2a3b",
+        "module": "reminders",
+        "viewId": "0199a1b2-8192-7da3-9e5f-6a7b8c9d0e1f",
+        "title": "Ma journée",
+        "layout": {
+          "x": 0,
+          "y": 0,
+          "w": 8,
+          "h": 6
+        },
+        "enabled": true
+      },
+      {
+        "id": "0199a1b2-b4c5-7086-8b82-9d0e1f2a3b4c",
+        "module": "agenda",
+        "viewId": "0199a1b2-92a3-7eb4-8f60-7b8c9d0e1f2a",
+        "title": "Agenda du jour",
+        "layout": {
+          "x": 8,
+          "y": 0,
+          "w": 4,
+          "h": 6
+        },
+        "enabled": true
+      }
+    ]
+  },
+  "views": [
+    {
+      "id": "0199a1b2-8192-7da3-9e5f-6a7b8c9d0e1f",
+      "module": "reminders",
+      "name": "Ma journée",
+      "icon": "sun",
+      "origin": "user",
+      "filter": {
+        "statuses": [
+          "open"
+        ],
+        "dueWithinDays": 0
+      },
+      "sort": {
+        "field": "dueDate",
+        "direction": "asc"
+      },
+      "createdAt": "2026-10-20T07:10:00.000Z",
+      "updatedAt": "2026-10-26T06:40:00.000Z"
+    },
+    {
+      "id": "0199a1b2-92a3-7eb4-8f60-7b8c9d0e1f2a",
+      "module": "agenda",
+      "name": "Agenda du jour",
+      "icon": "calendar",
+      "origin": "widget",
+      "filter": {
+        "rangeDays": 1,
+        "includeAllDay": true
+      },
+      "createdAt": "2026-10-20T07:10:00.000Z",
+      "updatedAt": "2026-10-20T07:10:00.000Z"
+    }
+  ],
+  "versioning": {
+    "text": {
+      "enabled": true,
+      "retention": {
+        "mode": "count",
+        "maxVersions": 50
+      }
+    },
+    "binaries": {
+      "enabled": false,
+      "retention": {
+        "mode": "count",
+        "maxVersions": 5
+      },
+      "maxFileBytes": 268435456
+    }
+  },
+  "sync": {
+    "hashAlgorithm": "sha256",
+    "checkOnVaultOpen": true,
+    "checkOnFileOpen": true,
+    "fallbackRescanMinutes": 5,
+    "transferStaleMinutes": 15,
+    "transferHistoryLimit": 500,
+    "versionOnClose": true,
+    "versionOnAppQuit": true
+  },
+  "limits": {
+    "warnVaultBytes": 21474836480,
+    "minFreeBytes": 2147483648,
+    "largeFileWarnBytes": null
+  },
+  "appearance": {
+    "theme": "auto",
+    "accentColor": "#c2703d",
+    "homeImage": {
+      "mode": "bundled",
+      "unsplashQuery": null,
+      "showCredit": true,
+      "dim": 0.35
+    },
+    "greeting": {
+      "variants": true
+    }
+  },
+  "quotes": {
+    "mode": "bundled-only",
+    "api": {
+      "provider": "none"
+    },
+    "refreshHour": 4,
+    "includeCustom": true,
+    "pinnedIds": []
+  },
+  "notifications": {
+    "lateNight": {
+      "enabled": true,
+      "afterHour": 23
+    },
+    "dueReminders": {
+      "enabled": false
+    }
+  },
+  "endOfDay": {
+    "enabled": true,
+    "proposeCarryOver": true
+  }
+}

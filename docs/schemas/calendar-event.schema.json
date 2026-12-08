@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/calendar-event.schema.json",
+  "title": "Dayali — événement de calendrier (modèle interne)",
+  "description": "Modèle interne et payload IPC, non persisté en JSON : la forme stockée est calendar/<uid-stem>.ics. Voir PLAN §4.7 pour le mapping ICS exact, les fuseaux et ce qui n'est pas stocké en ICS. Les occurrences de flux externes (RRULE/EXDATE/RECURRENCE-ID) sont expansées en mémoire et ne sont jamais persistées.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "uid",
+    "calendarId",
+    "title",
+    "description",
+    "location",
+    "allDay",
+    "start",
+    "end",
+    "projectId",
+    "machineId",
+    "createdAt",
+    "updatedAt",
+    "sequence",
+    "status"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid",
+      "description": "Égal au stem du fichier calendar/<id>.ics et au UID sans le suffixe @dayali.local."
+    },
+    "uid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@dayali\\.local$",
+      "description": "UID ICS stable, jamais réattribué. Format : <id>@dayali.local."
+    },
+    "calendarId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "« local » pour le calendrier local V1, ou l'id d'un flux externe (les événements de flux ne sont pas écrits dans le vault en V1)."
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "description": { "type": ["string", "null"], "maxLength": 20000 },
+    "location": { "type": ["string", "null"], "maxLength": 500 },
+    "allDay": { "type": "boolean" },
+    "start": {
+      "oneOf": [
+        { "$ref": "#/$defs/datePoint" },
+        { "$ref": "#/$defs/dateTimePoint" }
+      ]
+    },
+    "end": {
+      "oneOf": [
+        { "$ref": "#/$defs/datePoint" },
+        { "$ref": "#/$defs/dateTimePoint" }
+      ],
+      "description": "Exclusif (comme DTEND en RFC 5545)."
+    },
+    "projectId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId" },
+        { "type": "null" }
+      ]
+    },
+    "machineId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+        { "type": "null" }
+      ],
+      "description": "Dernier écrivain connu localement. NON persisté dans l'ICS : null après relecture d'un fichier écrit sur une autre machine (voir PLAN §4.7). Ne jamais l'utiliser comme décision métier."
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "sequence": { "type": "integer", "minimum": 0, "description": "SEQUENCE ICS ; incrémenté à chaque écriture." },
+    "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "allDay": { "const": true } }, "required": ["allDay"] },
+      "then": {
+        "properties": {
+          "start": { "$ref": "#/$defs/datePoint" },
+          "end": { "$ref": "#/$defs/datePoint" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "allDay": { "const": false } }, "required": ["allDay"] },
+      "then": {
+        "properties": {
+          "start": { "$ref": "#/$defs/dateTimePoint" },
+          "end": { "$ref": "#/$defs/dateTimePoint" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "datePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date"],
+      "properties": {
+        "date": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate",
+          "description": "Date civile d'un événement « toute la journée », sans heure ni UTC. Sérialisée en ICS DTSTART/DTEND;VALUE=DATE ; DTEND est exclusif."
+        }
+      }
+    },
+    "dateTimePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dateTime", "timeZone"],
+      "properties": {
+        "dateTime": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp",
+          "description": "Instant UTC. Affiché dans timeZone (fuseau d'origine de l'événement)."
+        },
+        "timeZone": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timeZone",
+          "description": "Fuseau IANA d'origine, conservé pour l'affichage et les futures récurrences."
+        }
+      }
+    }
+  }
+}

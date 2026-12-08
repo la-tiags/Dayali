@@ -1,0 +1,943 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/config.schema.json",
+  "title": "Dayali — configuration du vault",
+  "description": "Emplacement : .dayali/config.json. Fichier partagé entre machines (préférences + dashboard + vues). Écriture atomique, contrôle de révision par hash, copie de conflit en cas de divergence (voir docs/PLAN.md §4.1 et §4.11).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "dayStartHour",
+    "openDashboardOnLaunch",
+    "locale",
+    "weekStartsOn",
+    "dashboard",
+    "views",
+    "versioning",
+    "sync",
+    "limits",
+    "appearance",
+    "quotes",
+    "notifications",
+    "endOfDay"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2,
+      "description": "Version du format de config.json. Incrémentée uniquement en cas de migration (voir docs/PLAN.md §4.0 et services/migrations.rs)."
+    },
+    "dayStartHour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23,
+      "default": 4,
+      "description": "Heure locale de début de journée logique. Défaut 4 h (SPEC §4)."
+    },
+    "openDashboardOnLaunch": {
+      "type": "boolean",
+      "default": false,
+      "description": "Si true, l'app ouvre le dashboard au lieu de l'accueil (SPEC §4)."
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[A-Z]{2})?$",
+      "default": "fr-FR",
+      "description": "Locale d'affichage. La langue des données reste l'anglais (voir PLAN §2.1)."
+    },
+    "weekStartsOn": {
+      "type": "integer",
+      "enum": [
+        0,
+        1,
+        6
+      ],
+      "default": 1,
+      "description": "0=dimanche, 1=lundi, 6=samedi."
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rowHeight",
+        "widgets"
+      ],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "const": 12,
+          "description": "Grille à 12 colonnes. Invariant non exprimable en JSON Schema : x + w <= 12."
+        },
+        "rowHeight": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 120,
+          "default": 40
+        },
+        "widgets": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/widget"
+          }
+        }
+      }
+    },
+    "views": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/view"
+      },
+      "description": "Vues enregistrées. Un widget référence toujours une vue par viewId (principe 5 du SPEC)."
+    },
+    "versioning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "binaries"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/versionPolicy"
+        },
+        "binaries": {
+          "$ref": "#/$defs/binaryVersionPolicy"
+        }
+      }
+    },
+    "sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hashAlgorithm",
+        "checkOnVaultOpen",
+        "checkOnFileOpen",
+        "fallbackRescanMinutes",
+        "transferStaleMinutes",
+        "transferHistoryLimit",
+        "versionOnClose",
+        "versionOnAppQuit"
+      ],
+      "properties": {
+        "hashAlgorithm": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/hashAlgorithm"
+        },
+        "checkOnVaultOpen": {
+          "type": "boolean",
+          "default": true
+        },
+        "checkOnFileOpen": {
+          "type": "boolean",
+          "default": true
+        },
+        "fallbackRescanMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "default": 5,
+          "description": "Rescan périodique de secours (filet de sécurité) : les montages réseau et dossiers cloud n'émettent pas toujours d'événements FS fiables. N'écrit rien et ne bloque aucune copie."
+        },
+        "transferStaleMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 15,
+          "description": "Délai après lequel un transfert in-progress est affiché « copie abandonnée ? ». Aucune action automatique : seul l'utilisateur marque abandoned. Décision validée le 27/10/2026."
+        },
+        "transferHistoryLimit": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 500,
+          "description": "Nombre d'entrées de transfert conservées par machine ; les plus anciennes et complètes sont purgées."
+        },
+        "versionOnClose": {
+          "type": "boolean",
+          "default": true
+        },
+        "versionOnAppQuit": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "warnVaultBytes",
+        "minFreeBytes",
+        "largeFileWarnBytes"
+      ],
+      "properties": {
+        "warnVaultBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 21474836480,
+          "description": "Seuil d'alerte « le vault devient énorme » (20 Gio par défaut). Informatif uniquement : aucune copie n'est bloquée."
+        },
+        "minFreeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 2147483648,
+          "description": "Sous ce seuil d'espace libre (2 Gio par défaut), l'UI avertit. Informatif uniquement : la copie demandée est tentée, jamais refusée à cause de ce seuil."
+        },
+        "largeFileWarnBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null,
+          "description": "null = pas de seuil d'alerte. Une valeur = avertissement « fichier volumineux » au-delà ; la copie est toujours possible (aucun plafond bloquant)."
+        }
+      }
+    },
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "theme",
+        "accentColor",
+        "homeImage",
+        "greeting"
+      ],
+      "properties": {
+        "theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "light",
+            "dark",
+            "amoled"
+          ],
+          "default": "auto"
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#c2703d"
+        },
+        "homeImage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unsplashQuery",
+            "showCredit",
+            "dim"
+          ],
+          "description": "Photo d'accueil : paysage Unsplash renouvelé chaque jour, clé partagée intégrée aux releases officielles. Aucun fournisseur ni aucune clé n'est configurable par l'utilisateur ; les photos embarquées servent de secours hors ligne.",
+          "properties": {
+            "unsplashQuery": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120,
+              "default": null,
+              "description": "Mots-clés du paysage. null ou vide = « landscape »."
+            },
+            "showCredit": {
+              "type": "boolean",
+              "const": true,
+              "description": "Crédit photographe obligatoire pour Unsplash (SPEC §6)."
+            },
+            "dim": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.85,
+              "default": 0.35,
+              "description": "Voile sombre pour la lisibilité."
+            }
+          }
+        },
+        "greeting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "variants"
+          ],
+          "properties": {
+            "variants": {
+              "type": "boolean",
+              "default": true,
+              "description": "Active les variantes de salutation selon l'heure (SPEC §4)."
+            }
+          }
+        }
+      }
+    },
+    "quotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "api",
+        "refreshHour",
+        "includeCustom",
+        "pinnedIds"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "api-preferred",
+            "bundled-only",
+            "custom-only"
+          ],
+          "default": "bundled-only",
+          "description": "bundled-only (défaut) = liste locale embarquée de 365 citations FR, hors ligne, rotation jourDeLAnnee % N. api-preferred = liste locale + API optionnelle si api.provider != none. custom-only = uniquement les citations de quotes/custom.json. Décision du 28/10/2026 : la liste locale est toujours le secours, une panne réseau ne bloque jamais l'accueil."
+        },
+        "api": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "none",
+                "wikiquote"
+              ],
+              "default": "none",
+              "description": "none (défaut) = aucune API de citations, aucune clé. wikiquote = API MediaWiki de fr.wikiquote.org : CC BY-SA 4.0, cache local autorisé, attribution et lien obligatoires, aucune clé API, aucun quota dur documenté. ZenQuotes (usage non commercial) et API Ninjas Free (ni cache ni usage commercial) sont retirés des options distribuées (PLAN §4.12)."
+            }
+          }
+        },
+        "refreshHour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23,
+          "default": 4
+        },
+        "includeCustom": {
+          "type": "boolean",
+          "default": true
+        },
+        "pinnedIds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid"
+          },
+          "description": "Citations perso épinglées. Épinglage disponible dès la V1 (décision du 27/10/2026)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "bundled-only"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "properties": {
+                  "provider": {
+                    "const": "none"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "custom-only"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "properties": {
+                  "provider": {
+                    "const": "none"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "notifications": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lateNight",
+        "dueReminders"
+      ],
+      "properties": {
+        "lateNight": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "afterHour"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "afterHour": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23,
+              "default": 23,
+              "description": "Heure à partir de laquelle le message « il est tard » peut apparaître, une fois par nuit logique (état par machine)."
+            }
+          }
+        },
+        "dueReminders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Notifications OS à l'heure d'échéance des rappels."
+            }
+          }
+        },
+        "dayStart": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "hour"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "hour": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23,
+              "default": 8,
+              "description": "Heure locale de la notification « Démarrer la journée »."
+            }
+          }
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "minutesBefore"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "minutesBefore": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 180,
+              "default": 10,
+              "description": "Délai avant le début d'un événement horaire."
+            }
+          }
+        },
+        "reminders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "digestHour"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "digestHour": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23,
+              "default": 18,
+              "description": "Heure locale du bilan des tâches encore ouvertes."
+            }
+          }
+        }
+      }
+    },
+    "endOfDay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "proposeCarryOver"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "proposeCarryOver": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    }
+  },
+  "$defs": {
+    "widget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "module",
+        "viewId",
+        "layout",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid"
+        },
+        "module": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/module"
+        },
+        "viewId": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "properties": {
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 11
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "w": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 12
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 24
+            }
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "module",
+        "name",
+        "origin",
+        "filter",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid"
+        },
+        "module": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/module"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "user",
+            "widget"
+          ],
+          "description": "widget = vue créée implicitement par le choix d'une liste dans un widget (elle reste éditable et supprimable)."
+        },
+        "filter": {
+          "type": "object"
+        },
+        "sort": {
+          "$ref": "#/$defs/sort"
+        },
+        "createdAt": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp"
+        },
+        "updatedAt": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "module": {
+                "const": "reminders"
+              }
+            },
+            "required": [
+              "module"
+            ]
+          },
+          "then": {
+            "properties": {
+              "filter": {
+                "$ref": "#/$defs/remindersFilter"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "module": {
+                "const": "agenda"
+              }
+            },
+            "required": [
+              "module"
+            ]
+          },
+          "then": {
+            "properties": {
+              "filter": {
+                "$ref": "#/$defs/agendaFilter"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "module": {
+                "const": "journal"
+              }
+            },
+            "required": [
+              "module"
+            ]
+          },
+          "then": {
+            "properties": {
+              "filter": {
+                "$ref": "#/$defs/journalFilter"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "module": {
+                "const": "projects"
+              }
+            },
+            "required": [
+              "module"
+            ]
+          },
+          "then": {
+            "properties": {
+              "filter": {
+                "$ref": "#/$defs/projectsFilter"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "direction"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      }
+    },
+    "remindersFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "listIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid"
+          }
+        },
+        "statuses": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "open",
+              "done",
+              "cancelled"
+            ]
+          }
+        },
+        "dueWithinDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "description": "Échéance jusqu'à J+N inclus ; les rappels en retard sont toujours inclus. 0 = aujourd'hui + retards (« Ma journée »)."
+        },
+        "projectIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId"
+          }
+        }
+      }
+    },
+    "agendaFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rangeDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 62,
+          "default": 1
+        },
+        "includeAllDay": {
+          "type": "boolean",
+          "default": true
+        },
+        "projectIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId"
+          }
+        }
+      }
+    },
+    "journalFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rangeDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365,
+          "default": 7
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    "projectsFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statuses": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "done",
+              "archived"
+            ]
+          }
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "hasOpenTodos": {
+          "type": "boolean"
+        }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "count",
+            "days",
+            "forever"
+          ]
+        },
+        "maxVersions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "maxAgeDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "count"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "maxVersions"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "days"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "maxAgeDays"
+            ]
+          }
+        }
+      ]
+    },
+    "versionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "retention"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "retention": {
+          "$ref": "#/$defs/retention"
+        }
+      }
+    },
+    "binaryVersionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "retention",
+        "maxFileBytes"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "retention": {
+          "$ref": "#/$defs/retention"
+        },
+        "maxFileBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "default": 268435456,
+          "description": "Au-delà de cette taille (256 Mio par défaut), le binaire n'est pas versionné. La copie de référence est toujours faite et synchronisée ; aucun blocage."
+        }
+      }
+    }
+  }
+}

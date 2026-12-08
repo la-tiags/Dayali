@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/version-manifest.schema.json",
+  "title": "Dayali — manifeste d'une version",
+  "description": "Emplacement : .dayali/versions/<fileId>/<versionId>.manifest.json, à côté du contenu <versionId><ext>. Un manifeste par version, jamais d'index partagé : deux machines peuvent ajouter des versions sans écrire le même fichier.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "versionId",
+    "fileId",
+    "projectId",
+    "createdAt",
+    "machineId",
+    "hash",
+    "size",
+    "reason",
+    "fileName",
+    "storedPath",
+    "baseVersionId",
+    "branchId",
+    "note"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "versionId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+    "fileId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+    "projectId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId" },
+        { "type": "null" }
+      ],
+      "description": "null si le fileId a changé de projet (le lien fait foi) ; conservé ici pour l'audit."
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "machineId": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId",
+      "description": "Machine auteure de la version. Champ immuable."
+    },
+    "hash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+    "size": { "type": "integer", "minimum": 0 },
+    "reason": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/versionReason" },
+    "fileName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Nom d'origine avec extension ; sert à reconstruire le nom lors d'une restauration."
+    },
+    "storedPath": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath",
+      "description": "Chemin du contenu versionné : .dayali/versions/<fileId>/<versionId><ext>."
+    },
+    "baseVersionId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        { "type": "null" }
+      ],
+      "description": "Version dont celle-ci dérive. Obligatoire pour conflict-branch et restore."
+    },
+    "branchId": {
+      "oneOf": [
+        { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        { "type": "null" }
+      ],
+      "description": "Renseigné si la version appartient à une branche (voir branches du lien)."
+    },
+    "note": {
+      "type": ["string", "null"],
+      "maxLength": 500
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "reason": { "const": "conflict-branch" } }, "required": ["reason"] },
+      "then": { "properties": { "baseVersionId": { "type": "string" }, "branchId": { "type": "string" } }, "required": ["baseVersionId", "branchId"] }
+    },
+    {
+      "if": { "properties": { "reason": { "const": "restore" } }, "required": ["reason"] },
+      "then": { "properties": { "baseVersionId": { "type": "string" } }, "required": ["baseVersionId"] }
+    }
+  ]
+}

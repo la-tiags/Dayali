@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/common.schema.json",
+  "title": "Dayali — définitions communes",
+  "description": "Types partagés par tous les fichiers du vault. Les identifiants et valeurs d'énumération sont en anglais ; les libellés français sont uniquement dans l'UI (voir docs/PLAN.md §2.2).",
+  "$defs": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Version du format persisté. Incrémentée uniquement en cas de migration (voir docs/PLAN.md §4.0)."
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "UUID en minuscules. UUIDv7 recommandé (triable par date de création)."
+    },
+    "machineId": {
+      "$ref": "#/$defs/uuid",
+      "description": "Identifiant d'installation, généré une fois hors du vault et recopié dans .dayali/machines/<machineId>.json."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{3})?Z$",
+      "description": "Horodatage UTC, RFC 3339, suffixe Z obligatoire. Millisecondes optionnelles."
+    },
+    "localDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Date civile locale (fuseau de la machine), sans heure."
+    },
+    "localTime": {
+      "type": "string",
+      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+      "description": "Heure locale HH:mm, 24 h."
+    },
+    "timeZone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(UTC|[A-Z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)$",
+      "description": "Identifiant IANA canonique (ex. Europe/Paris, America/New_York, America/Argentina/Buenos_Aires, UTC). Un identifiant sans région (CET, GMT) et les décalages numériques (GMT+1 hors Etc/) sont refusés. Le motif n'est qu'une validation syntaxique : l'appartenance à la base IANA est vérifiée en Rust (chrono-tz) ; un identifiant inconnu produit un avertissement visible, jamais un décalage silencieux (PLAN §2.3, §4.7.1)."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Empreinte SHA-256 en hexadécimal minuscule. Seul algorithme admis en V1."
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "Chemin POSIX relatif à la racine du vault, normalisé NFC, séparateur /. Pas de chemin absolu, pas de \\, pas de segment . ou .., pas de / final.",
+      "allOf": [
+        { "pattern": "^[^/\\\\]" },
+        { "not": { "pattern": "\\\\" } },
+        { "not": { "pattern": "(^|/)\\.\\.?(/|$)" } },
+        { "not": { "pattern": "/$" } }
+      ]
+    },
+    "absolutePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/]+[\\\\/])",
+      "description": "Chemin absolu local à une machine (hors vault) : POSIX (/...), Windows avec lettre de lecteur (C:\\... ou C:/...) ou UNC (\\\\serveur\\partage). Un chemin relatif, ~/... ou une URL est refusé. Jamais interprété sur une autre machine."
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 11,
+      "maxLength": 58,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*--[0-9a-f]{8}$",
+      "description": "Identifiant immuable d'un projet : <slug>--<suffixe aléatoire 8 hex>. Le slug est en minuscules ASCII, sans `--` interne, sans `-` initial ni final, tronqué à 48 caractères sur une frontière de mot (le total est donc ≤ 58). Le slug est lisible mais purement décoratif ; le nom affiché est le champ name, librement modifiable. Le dossier projects/<projectId>/ ne change jamais de nom (voir PLAN §2.2 et §4.6)."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "module": {
+      "type": "string",
+      "enum": ["agenda", "reminders", "journal", "projects"],
+      "description": "Modules V1. mails sera ajouté en V3 (migration de schemaVersion)."
+    },
+    "syncState": {
+      "type": "string",
+      "enum": ["synced", "in-progress", "awaiting-origin", "conflict"],
+      "description": "État dérivé, jamais saisi à la main. Mapping UI : synced=synchronisé, in-progress=en cours, awaiting-origin=en attente de la machine d'origine, conflict=conflit."
+    },
+    "transferState": {
+      "type": "string",
+      "enum": ["in-progress", "complete", "abandoned"],
+      "description": "in-progress=en cours, complete=complet, abandoned=abandonné (marqué par l'utilisateur ; un état périmé se déduit de lastActivityAt)."
+    },
+    "versionReason": {
+      "type": "string",
+      "enum": ["close", "manual", "import", "conflict-branch", "restore"],
+      "description": "close=fermeture avec contenu modifié, manual=action explicite, import=première copie, conflict-branch=branche créée via « modifier quand même », restore=restauration."
+    },
+    "fileKind": {
+      "type": "string",
+      "enum": ["text", "binary"]
+    },
+    "hashAlgorithm": {
+      "type": "string",
+      "const": "sha256"
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "fileId": "0199a1b2-4d5e-7f60-9d3e-9f5a6b7c8d9e",
+  "projectId": "refonte-site--3fa9c2d1",
+  "displayName": "budget.xlsx",
+  "kind": "binary",
+  "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "vaultPath": "projects/refonte-site--3fa9c2d1/files/budget.xlsx",
+  "size": 43008,
+  "hash": "714019f24f5cd44e9ee9428edd808eca70fedea36b1fcf8c48ecb6256dd623ab",
+  "mtime": "2026-10-26T20:02:00.000Z",
+  "syncState": "conflict",
+  "lastCompleteVersion": {
+    "versionId": "0199a1b2-5e6f-7a80-9c3d-9e5f6a7b8c9d",
+    "hash": "714019f24f5cd44e9ee9428edd808eca70fedea36b1fcf8c48ecb6256dd623ab",
+    "size": 43008,
+    "createdAt": "2026-10-26T19:58:00.000Z",
+    "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+    "storedPath": ".dayali/versions/0199a1b2-4d5e-7f60-9d3e-9f5a6b7c8d9e/0199a1b2-5e6f-7a80-9c3d-9e5f6a7b8c9d.xlsx"
+  },
+  "machinePaths": {
+    "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b": {
+      "path": "/Users/tiago/Documents/Refonte/budget.xlsx",
+      "isOrigin": true,
+      "lastSeenAt": "2026-10-26T20:04:00.000Z",
+      "lastSyncedHash": "714019f24f5cd44e9ee9428edd808eca70fedea36b1fcf8c48ecb6256dd623ab"
+    },
+    "0199a1b2-3c4d-7e5f-9bcd-1a2b3c4d5e6f": {
+      "path": "C:\\Users\\tiago\\Documents\\Refonte\\budget.xlsx",
+      "isOrigin": true,
+      "lastSeenAt": "2026-10-26T20:03:00.000Z",
+      "lastSyncedHash": "714019f24f5cd44e9ee9428edd808eca70fedea36b1fcf8c48ecb6256dd623ab"
+    },
+    "0199a1b2-3c4d-7e5f-a7d1-2b3c4d5e6f70": {
+      "path": "/home/tiago/Documents/Refonte/budget.xlsx",
+      "isOrigin": true,
+      "lastSeenAt": "2026-10-26T20:04:00.000Z",
+      "lastSyncedHash": "714019f24f5cd44e9ee9428edd808eca70fedea36b1fcf8c48ecb6256dd623ab"
+    }
+  },
+  "branches": [],
+  "conflict": {
+    "detectedAt": "2026-10-26T20:06:00.000Z",
+    "reason": "both-changed",
+    "candidates": [
+      {
+        "side": "vault",
+        "machineId": null,
+        "path": null,
+        "versionId": null,
+        "hash": "03a7d855ba1d9d89aca0f9197f4c9264ecf028a77092136eb0ca02a6722c23fd",
+        "size": 43008,
+        "mtime": "2026-10-26T20:02:00.000Z"
+      },
+      {
+        "side": "mirror",
+        "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+        "path": "/Users/tiago/Documents/Refonte/budget.xlsx",
+        "versionId": null,
+        "hash": "63e91b761f4e5c3ef99d1732a9ba2cf96719984326eae9240a9155c8c9c2f197",
+        "size": 44032,
+        "mtime": "2026-10-26T20:03:30.000Z"
+      },
+      {
+        "side": "mirror",
+        "machineId": "0199a1b2-3c4d-7e5f-9bcd-1a2b3c4d5e6f",
+        "path": "C:\\Users\\tiago\\Documents\\Refonte\\budget.xlsx",
+        "versionId": null,
+        "hash": "080d204550849fa7a958ed4ba5716abd4ed96157be2fe5da588c5860be2a479c",
+        "size": 41984,
+        "mtime": "2026-10-26T20:04:00.000Z"
+      }
+    ]
+  },
+  "createdAt": "2026-10-26T06:50:00.000Z",
+  "updatedAt": "2026-10-26T20:06:00.000Z"
+}

@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+  "name": "MacBook de Tiago",
+  "platform": "macos",
+  "arch": "arm64",
+  "hostname": "macbook-tiago.local",
+  "osVersion": "macOS 26.0",
+  "appVersion": "0.1.0",
+  "vaultPath": "/Users/tiago/Documents/Dayali",
+  "createdAt": "2026-10-20T07:05:00.000Z",
+  "lastSeenAt": "2026-10-26T21:42:00.000Z",
+  "transfers": [
+    {
+      "id": "0199a1b2-d6e7-72a8-8da4-1f2a3b4c5d6e",
+      "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+      "state": "complete",
+      "direction": "import",
+      "fileId": "0199a1b2-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+      "projectId": "refonte-site--3fa9c2d1",
+      "targetPath": "projects/refonte-site--3fa9c2d1/files/specs.docx",
+      "sourcePath": "/Users/tiago/Documents/Refonte/specs.docx",
+      "tempPath": ".dayali/tmp/0199a1b2-d6e7-72a8-8da4-1f2a3b4c5d6e.part",
+      "expectedSize": 184320,
+      "expectedHash": "32c797da07c4d8590b6f3a46659c989d45e9bf40244acc4f0ec615d3908aaab7",
+      "bytesDone": 184320,
+      "startedAt": "2026-10-26T06:48:00.000Z",
+      "lastActivityAt": "2026-10-26T06:48:02.000Z",
+      "completedAt": "2026-10-26T06:48:03.000Z",
+      "error": null
+    },
+    {
+      "id": "0199a1b2-e8f9-73b9-9ec6-2b3c4d5e6f70",
+      "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+      "state": "in-progress",
+      "direction": "mirror-pull",
+      "fileId": "0199a1b2-4d5e-7f60-9c2d-3e4f5a6b7c8d",
+      "projectId": "refonte-site--3fa9c2d1",
+      "targetPath": "projects/refonte-site--3fa9c2d1/files/maquette-finale.fig",
+      "sourcePath": "/Users/tiago/Documents/Refonte/maquette-finale.fig",
+      "tempPath": ".dayali/tmp/0199a1b2-e8f9-73b9-9ec6-2b3c4d5e6f70.part",
+      "expectedSize": 52428800,
+      "expectedHash": "cc9c5772d461a49cc1fdb556f86e4351ab1df2d369fb431f12ba6ce368bde126",
+      "bytesDone": 12582912,
+      "startedAt": "2026-10-26T21:40:12.000Z",
+      "lastActivityAt": "2026-10-26T21:41:58.000Z",
+      "completedAt": null,
+      "error": null
+    }
+  ],
+  "localState": {
+    "lastDayStartDate": "2026-10-26",
+    "lastDayStartedAt": "2026-10-26T06:42:11.000Z",
+    "lateNightShownFor": null,
+    "reminderHistory": [
+      {
+        "id": "0199a1b2-f8a9-74ca-8fc6-3b4c5d6e7f80",
+        "reminderId": "0199a1b2-6f70-7b81-8c3d-4e5f6a7b8c9d",
+        "action": "tomorrow",
+        "sourceDay": "2026-10-26",
+        "logicalDay": "2026-10-27",
+        "dueDate": "2026-10-26",
+        "newDueDate": "2026-10-27",
+        "createdAt": "2026-10-26T21:05:00.000Z",
+        "resolvedAt": "2026-10-26T21:05:30.000Z"
+      }
+    ],
+    "homeImageFolder": null,
+    "lastFullScanAt": "2026-10-26T06:42:30.000Z"
+  }
+}

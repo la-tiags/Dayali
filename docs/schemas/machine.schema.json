@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/machine.schema.json",
+  "title": "Dayali — journal d'une machine",
+  "description": "Emplacement : .dayali/machines/<machineId>.json. Un fichier par installation, jamais partagé en écriture. Contient le journal des transferts et l'état strictement local (dernier démarrage, reports de fin de journée).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "machineId",
+    "name",
+    "platform",
+    "arch",
+    "appVersion",
+    "createdAt",
+    "lastSeenAt",
+    "transfers",
+    "localState"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Nom lisible (défaut : nom d'hôte), modifiable par l'utilisateur."
+    },
+    "platform": { "type": "string", "enum": ["macos", "windows", "linux"] },
+    "arch": { "type": "string", "enum": ["arm64", "x86_64", "other"] },
+    "hostname": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "osVersion": { "type": "string", "maxLength": 80 },
+    "appVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/semver" },
+    "vaultPath": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath",
+      "description": "Chemin local du vault sur cette machine. Informatif, jamais utilisé pour résoudre un fichier sur une autre machine."
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "lastSeenAt": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp",
+      "description": "Dernier démarrage ou arrêt propre de l'app sur cette machine."
+    },
+    "transfers": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/transfer" },
+      "description": "Journal des transferts, du plus ancien au plus récent. Purgé selon sync.transferHistoryLimit."
+    },
+    "localState": { "$ref": "#/$defs/localState" }
+  },
+  "$defs": {
+    "transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "machineId",
+        "state",
+        "direction",
+        "fileId",
+        "targetPath",
+        "expectedSize",
+        "expectedHash",
+        "bytesDone",
+        "startedAt",
+        "lastActivityAt",
+        "completedAt"
+      ],
+      "properties": {
+        "id": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "machineId": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId",
+          "description": "Doit être égal au machineId du fichier qui contient l'entrée."
+        },
+        "state": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/transferState" },
+        "direction": {
+          "type": "string",
+          "enum": ["import", "export", "mirror-push", "mirror-pull", "version-write"],
+          "description": "import=entrée dans le vault, export=sortie, mirror-push=vault→original, mirror-pull=original→vault, version-write=écriture d'une version."
+        },
+        "fileId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "projectId": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/projectId" },
+            { "type": "null" }
+          ]
+        },
+        "targetPath": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath" },
+        "sourcePath": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+            { "type": "null" }
+          ],
+          "description": "Chemin local d'origine (hors vault) pour import/mirror. Donnée locale, pas une référence inter-machines."
+        },
+        "tempPath": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/relativePath" },
+            { "type": "null" }
+          ],
+          "description": "Toujours sous .dayali/tmp/ et suffixé .part ; permet la reprise."
+        },
+        "expectedSize": { "type": "integer", "minimum": 0 },
+        "expectedHash": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+        "bytesDone": { "type": "integer", "minimum": 0 },
+        "startedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "lastActivityAt": {
+          "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp",
+          "description": "Sert à déduire un transfert périmé (voir sync.transferStaleMinutes)."
+        },
+        "completedAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        },
+        "error": { "type": ["string", "null"], "maxLength": 500 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "complete" } }, "required": ["state"] },
+          "then": {
+            "required": ["completedAt"],
+            "properties": { "completedAt": { "type": "string" }, "error": { "type": "null" } }
+          }
+        },
+        {
+          "if": { "properties": { "state": { "const": "in-progress" } }, "required": ["state"] },
+          "then": { "properties": { "completedAt": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "state": { "const": "abandoned" } }, "required": ["state"] },
+          "then": {
+            "required": ["error"],
+            "properties": { "error": { "type": "string", "minLength": 1 } }
+          }
+        }
+      ]
+    },
+    "localState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lastDayStartDate",
+        "lastDayStartedAt",
+        "lateNightShownFor",
+        "reminderHistory",
+        "homeImageFolder",
+        "lastFullScanAt"
+      ],
+      "properties": {
+        "lastDayStartDate": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ],
+          "description": "Journée logique du dernier « Démarrer la journée » sur cette machine. Décidé le 27/10/2026 : stocké uniquement ici, jamais dans config.json ; démarrer sur une machine ne masque pas l'accueil sur une autre."
+        },
+        "lastDayStartedAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        },
+        "lateNightShownFor": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ],
+          "description": "Journée logique pour laquelle le message « il est tard » a déjà été montré (une fois par nuit)."
+        },
+        "reminderHistory": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/reminderHistoryEntry" },
+          "description": "Historique append-only des actions de fin de journée, propre à cette machine ; jamais écrit par une autre machine."
+        },
+        "homeImageFolder": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/absolutePath" },
+            { "type": "null" }
+          ],
+          "description": "Dossier de photos perso, local à la machine (V2)."
+        },
+        "lastFullScanAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "reminderHistoryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reminderId",
+        "action",
+        "sourceDay",
+        "logicalDay",
+        "dueDate",
+        "newDueDate",
+        "createdAt",
+        "resolvedAt",
+        "status"
+      ],
+      "properties": {
+        "id": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "reminderId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "action": {
+          "type": "string",
+          "enum": ["tomorrow", "replan", "abandon", "restore"],
+          "description": "Action append-only : demain / replanifier / abandonner / restaurer."
+        },
+        "logicalDay": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+        "sourceDay": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+        "dueDate": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ]
+        },
+        "newDueDate": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ]
+        },
+        "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "resolvedAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        },
+        "expectedHash": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/sha256" },
+            { "type": "null" }
+          ],
+          "description": "Hash de la version du rappel capturée avant l'application ; absent dans les anciens vaults."
+        },
+        "status": { "type": "string", "enum": ["pending", "applied"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "replan" } }, "required": ["action"] },
+          "then": { "properties": { "newDueDate": { "type": "string" } }, "required": ["newDueDate"] }
+        }
+      ]
+    }
+  }
+}

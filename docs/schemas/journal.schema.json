@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/journal.schema.json",
+  "title": "Dayali — front-matter d'une note de journal",
+  "description": "Le front-matter YAML de journal/<YYYY-MM-DD>--<machineId8>.md, converti en JSON pour validation. Un journal par machine et par jour logique ; l'UI affiche une seule vue fusionnée de la date (sections par machine). Le corps markdown n'est pas validé.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "date",
+    "machineId",
+    "dayStartHour",
+    "title",
+    "tags",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "date": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate",
+      "description": "Journée logique (décalée par dayStartHour), pas nécessairement la date civile de rédaction. Doit correspondre au nom de fichier."
+    },
+    "machineId": {
+      "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId",
+      "description": "Machine propriétaire du fichier ; le suffixe du nom de fichier est les 8 DERNIERS caractères du machineId (partie aléatoire d'un UUIDv7)."
+    },
+    "dayStartHour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23,
+      "description": "Valeur de config.dayStartHour au moment de la création, pour l'audit si le réglage change."
+    },
+    "title": { "type": ["string", "null"], "maxLength": 120 },
+    "tags": {
+      "type": "array",
+      "maxItems": 30,
+      "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+    },
+    "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+    "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" }
+  }
+}

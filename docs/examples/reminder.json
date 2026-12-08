@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "0199a1b2-6f70-7b81-8c3d-4e5f6a7b8c9d",
+  "listId": "0199a1b2-7081-7c92-8d4e-5f6a7b8c9d0e",
+  "title": "Relire les specs avec l'équipe",
+  "notes": "Prévoir 45 min.\n\n- [ ] relire la partie versioning\n- [ ] vérifier les cas de conflit",
+  "status": "open",
+  "dueDate": "2026-10-27",
+  "dueTime": "09:30",
+  "dueTimeZone": "Europe/Paris",
+  "projectId": "refonte-site--3fa9c2d1",
+  "completedAt": null,
+  "recurrence": null,
+  "sortKey": "0|hzzzzz:",
+  "createdAt": "2026-10-25T16:20:00.000Z",
+  "updatedAt": "2026-10-26T21:05:00.000Z",
+  "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b"
+}

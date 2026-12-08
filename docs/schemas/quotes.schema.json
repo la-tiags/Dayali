@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dayali.app/quotes.schema.json",
+  "title": "Dayali — citations personnelles",
+  "description": "Emplacement : quotes/custom.json. Fichier unique et partagé, volontairement append-only : la fusion inter-machines fait l'union par id. Une suppression écrit un tombstone deletedAt (jamais de retrait d'élément, qui pourrait ressusciter).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "quotes"],
+  "properties": {
+    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "quotes": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/quote" }
+    }
+  },
+  "$defs": {
+    "quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "text",
+        "author",
+        "source",
+        "createdAt",
+        "updatedAt",
+        "machineId",
+        "deletedAt"
+      ],
+      "properties": {
+        "id": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/uuid" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "author": { "type": ["string", "null"], "maxLength": 120 },
+        "source": {
+          "type": ["string", "null"],
+          "maxLength": 300,
+          "description": "URL ou mention libre ; null pour une citation personnelle."
+        },
+        "pinned": {
+          "type": "boolean",
+          "default": false,
+          "description": "DEPRECATED (N5) : l'épinglage est porté par config.quotes.pinnedIds. Conservé optionnel pour la compatibilité ascendante des fichiers existants ; l'application l'ignore."
+        },
+        "createdAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "updatedAt": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+        "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
+        "deletedAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

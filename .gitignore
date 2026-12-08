@@ -38,8 +38,6 @@ coverage/
 # ── Tests Playwright ─────────────────────────────────────────────────────────
 test-results/
 playwright-report/
-docs/screenshots/*.png
-docs/screenshots/**/*.png
 
 # ── Éditeurs ─────────────────────────────────────────────────────────────────
 .vscode/
@@ -53,7 +51,13 @@ docs/screenshots/**/*.png
 KICKOFF_PROMPT.md
 PROGRESS.md
 SPEC.md
-docs/
+
+# docs/ : la documentation personnelle (plans, audits, captures, scripts d'investigation) reste
+# en local. Sont versionnés les contrats : schémas JSON canoniques (source de vérité, dont sont
+# générés les contrats Zod et Rust) et leurs exemples.
+docs/*
+!docs/schemas/
+!docs/examples/
 .opencode/
 
 # ── Misc ─────────────────────────────────────────────────────────────────────
