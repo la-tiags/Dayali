@@ -93,7 +93,7 @@ export interface Config {
   };
   readonly appearance: {
     /** Thème de l'interface. `auto` suit le système. */
-    readonly theme?: "auto" | "light" | "dark";
+    readonly theme?: "auto" | "light" | "dark" | "amoled";
     /** Couleur d'accent `#rrggbb` appliquée par src/lib/theme.ts. */
     readonly accentColor?: string;
     readonly greeting: { variants: boolean };

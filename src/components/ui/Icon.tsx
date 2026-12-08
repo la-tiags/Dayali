@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
  */
 const PATHS = {
   arrowLeft: <path d="M19 12H5M12 19l-7-7 7-7" />,
+  arrowRight: <path d="M5 12h14M12 5l7 7-7 7" />,
   calendar: (
     <>
       <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />

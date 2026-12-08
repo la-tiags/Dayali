@@ -7,6 +7,7 @@ import type {
   LocalDate,
   ReminderStatus,
 } from "./contracts/types";
+import { localTimeInZone } from "./time";
 
 /** Périodes d'affichage de l'agenda (SPEC §4 — V1 : jour, semaine, mois). */
 export type AgendaPeriod = "day" | "week" | "month";
@@ -309,4 +310,12 @@ export type { EventTimePoint };
 export function feedAccent(item: CalendarItem): { color: string | null; name: string | null } {
   if (isLocalCalendarEvent(item)) return { color: null, name: null };
   return { color: item.calendarColor ?? null, name: item.calendarName ?? null };
+}
+
+/** Plage horaire lisible d'un événement, dans le fuseau d'origine de l'événement. */
+export function eventTimeRange(item: CalendarItem, locale: string): string {
+  if ("date" in item.start) return "Journée entière";
+  const start = localTimeInZone(item.start.dateTime, item.start.timeZone, locale);
+  if ("date" in item.end) return start;
+  return `${start} – ${localTimeInZone(item.end.dateTime, item.end.timeZone, locale)}`;
 }

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   ACCENT_PRESETS,
+  APPEARANCE_CACHE_KEY,
   applyAppearance,
   DEFAULT_ACCENT,
   isThemeChoice,
@@ -41,10 +42,11 @@ describe("normalizeAccent", () => {
 });
 
 describe("isThemeChoice", () => {
-  it("reconnaît les trois valeurs du schéma", () => {
+  it("reconnaît les quatre valeurs du schéma", () => {
     expect(isThemeChoice("auto")).toBe(true);
     expect(isThemeChoice("light")).toBe(true);
     expect(isThemeChoice("dark")).toBe(true);
+    expect(isThemeChoice("amoled")).toBe(true);
     expect(isThemeChoice("sombre")).toBe(false);
     expect(isThemeChoice(undefined)).toBe(false);
   });
@@ -59,6 +61,9 @@ describe("applyAppearance", () => {
 
     applyAppearance(root, { theme: "dark" });
     expect(root.dataset.scheme).toBe("dark");
+
+    applyAppearance(root, { theme: "amoled" });
+    expect(root.dataset.scheme).toBe("amoled");
   });
 
   it("retire data-scheme en mode automatique", () => {
@@ -75,5 +80,33 @@ describe("applyAppearance", () => {
     const root = createRoot();
     applyAppearance(root, {});
     expect(root.style.getPropertyValue("--accent-base")).toBe(DEFAULT_ACCENT);
+  });
+});
+
+describe("cache d'apparence (lu au démarrage par appearance-boot.js)", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it("mémorise le thème et l'accent appliqués", () => {
+    applyAppearance(document.createElement("html"), { theme: "dark", accentColor: "#0A84FF" });
+    expect(JSON.parse(window.localStorage.getItem(APPEARANCE_CACHE_KEY) ?? "null")).toEqual({
+      theme: "dark",
+      accent: "#0a84ff",
+    });
+  });
+
+  it("mémorise le thème AMOLED pour le script de démarrage", () => {
+    applyAppearance(document.createElement("html"), { theme: "amoled", accentColor: "#c2703d" });
+    expect(JSON.parse(window.localStorage.getItem(APPEARANCE_CACHE_KEY) ?? "null")).toEqual({
+      theme: "amoled",
+      accent: "#c2703d",
+    });
+  });
+
+  it("mémorise « auto » et l'accent par défaut quand la config est vide", () => {
+    applyAppearance(document.createElement("html"), {});
+    expect(JSON.parse(window.localStorage.getItem(APPEARANCE_CACHE_KEY) ?? "null")).toEqual({
+      theme: "auto",
+      accent: DEFAULT_ACCENT,
+    });
   });
 });

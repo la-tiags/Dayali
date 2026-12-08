@@ -1,23 +1,30 @@
 import { type ReactNode, useEffect } from "react";
 import { useAppStore } from "../stores/app.store";
 
+/**
+ * Écran d'attente du vault : juste le nom, aux couleurs choisies par l'utilisateur.
+ * Pas de « chargement en cours » visible, l'ouverture est trop rapide pour que ce
+ * texte soit lu ; `aria-label` garde l'information pour les lecteurs d'écran.
+ */
 function Splash({ label }: { label: string }) {
   return (
     <div
       role="status"
-      aria-live="polite"
+      aria-label={label}
       style={{
         display: "flex",
         minHeight: "100%",
-        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        gap: "0.5rem",
         color: "var(--color-text-muted)",
       }}
     >
-      <p style={{ fontWeight: 700, letterSpacing: "0.16em", textTransform: "uppercase" }}>Dayali</p>
-      <p>{label}</p>
+      <p
+        aria-hidden="true"
+        style={{ margin: 0, fontFamily: "var(--font-display)", fontSize: "var(--text-figure)" }}
+      >
+        Dayali
+      </p>
     </div>
   );
 }

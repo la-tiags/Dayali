@@ -195,6 +195,8 @@ pub enum Theme {
     Auto,
     Light,
     Dark,
+    /// Noir pur (#000) pour les écrans OLED.
+    Amoled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -962,6 +964,14 @@ pub fn is_revision(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_amoled_round_trips_as_lowercase_string() {
+        let theme: Theme = serde_json::from_str("\"amoled\"").expect("amoled est un thème valide");
+        assert_eq!(theme, Theme::Amoled);
+        assert_eq!(serde_json::to_string(&theme).unwrap(), "\"amoled\"");
+        assert!(serde_json::from_str::<Theme>("\"oled\"").is_err());
+    }
+
     use super::*;
 
     #[test]

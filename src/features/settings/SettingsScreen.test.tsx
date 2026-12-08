@@ -86,6 +86,9 @@ describe("SettingsScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "Sombre" }));
     expect(onThemeChange).toHaveBeenCalledWith("dark");
+
+    await user.click(screen.getByRole("button", { name: "AMOLED" }));
+    expect(onThemeChange).toHaveBeenCalledWith("amoled");
   });
 
   it("change la couleur d'accent et marque l'accent courant", async () => {

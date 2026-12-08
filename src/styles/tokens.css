@@ -193,3 +193,30 @@
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 12%), 0 8px 24px rgb(0 0 0 / 10%);
 }
+
+/*
+ * Thème AMOLED : fond noir pur (#000) pour éteindre les pixels des écrans OLED.
+ * Les textes gardent les ancres du thème sombre (le contraste est même meilleur
+ * sur noir). Les surfaces ne sont que très légèrement relevées et les ombres,
+ * invisibles sur du noir, laissent place à un filet : la profondeur vient du
+ * contour, pas de l'ombre. Le fond reste neutre (non teinté par l'accent) : un
+ * noir teinté n'est plus du noir.
+ */
+:root[data-scheme="amoled"] {
+  color-scheme: dark;
+
+  --color-bg: #000;
+  --color-bg-elevated: color-mix(in srgb, var(--accent-base) 5%, #0a0a0a);
+  --color-surface: color-mix(in srgb, var(--accent-base) 7%, #101010);
+  --color-surface-hover: color-mix(in srgb, var(--accent-base) 10%, #181818);
+  --color-border: color-mix(in srgb, var(--accent-base) 30%, #3d382f);
+  --color-border-strong: color-mix(in srgb, var(--accent-base) 40%, #544e42);
+  --color-bg-cream: #000;
+
+  /* Grands fonds (accueil, fin de journée) : encore plus sombres, bas de l'écran noir pur. */
+  --backdrop-top: color-mix(in srgb, var(--accent-base) 8%, #0d0b09);
+  --backdrop-mid: color-mix(in srgb, var(--accent-base) 5%, #070605);
+  --backdrop-bottom: #000;
+
+  --shadow-1: 0 0 0 1px color-mix(in srgb, var(--color-text) 9%, transparent);
+}

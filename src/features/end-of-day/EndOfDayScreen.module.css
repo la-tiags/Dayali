@@ -283,10 +283,8 @@
 .eyebrow {
   margin: 0;
   color: var(--color-accent);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .title {
@@ -294,8 +292,7 @@
   color: var(--color-on-backdrop);
   font-family: var(--font-display);
   font-size: clamp(2rem, 4.5vw, 3.25rem);
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  font-weight: 500;
   line-height: 1.15;
   text-shadow: 0 2px 24px rgb(0 0 0 / 60%);
 }
@@ -303,7 +300,7 @@
 .meta {
   margin: 0;
   color: var(--color-on-backdrop-muted);
-  font-size: 1.0625rem;
+  font-size: var(--text-md);
 }
 
 .alertBox {
@@ -330,8 +327,7 @@
   margin: 0;
   color: var(--color-on-backdrop);
   font-size: 1.25rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 500;
 }
 
 .statsGrid {
@@ -356,14 +352,14 @@
   color: var(--color-on-backdrop);
   font-family: var(--font-display);
   font-size: 2.25rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
 }
 
 .statLabel {
   margin-top: var(--space-2);
   color: var(--color-on-backdrop-faint);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .taskList {
@@ -407,13 +403,18 @@
 
 .taskDueDate {
   color: var(--color-on-backdrop-faint);
-  font-size: 0.85rem;
+  font-size: var(--text-xs);
 }
 
 .taskIntent {
+  padding: 1px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-success) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
   color: var(--color-success);
-  font-size: 0.85rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .taskActions {
@@ -444,7 +445,7 @@
   border-radius: var(--radius-sm);
   background-color: var(--color-danger-bg);
   color: var(--color-danger);
-  font-size: 0.85rem;
+  font-size: var(--text-xs);
 }
 
 .abandonedItem {
@@ -465,7 +466,7 @@
 .quickAddLabel {
   display: block;
   color: var(--color-on-backdrop-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .textInput {
@@ -475,7 +476,7 @@
   border-radius: var(--radius-md);
   background: rgb(0 0 0 / 35%);
   color: var(--color-on-backdrop);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
 }
 
 .textInput:focus {
@@ -504,6 +505,9 @@
 }
 
 .agendaItem {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border: 1px solid rgb(255 255 255 / 6%);
   border-radius: var(--radius-md);
@@ -520,13 +524,6 @@
 
 .finishContainer button {
   min-width: 16rem;
-}
-
-.loadingText {
-  color: var(--color-on-backdrop-muted);
-  font-size: 1.0625rem;
-  text-align: center;
-  margin: auto;
 }
 
 /* Écran de clôture final */
@@ -547,15 +544,14 @@
   color: var(--color-on-backdrop);
   font-family: var(--font-display);
   font-size: clamp(2.25rem, 5vw, 3.5rem);
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  font-weight: 500;
   text-shadow: 0 4px 30px rgb(0 0 0 / 60%);
 }
 
 .finishedText {
   margin: 0;
   color: var(--color-on-backdrop-muted);
-  font-size: 1.125rem;
+  font-size: var(--text-lg);
   line-height: 1.6;
 }
 
@@ -599,37 +595,33 @@
   justify-content: center;
   width: 22px;
   height: 22px;
+  border: 1px solid rgb(34 197 94 / 45%);
   border-radius: 50%;
   background: rgb(34 197 94 / 20%);
-  border: 1px solid rgb(34 197 94 / 45%);
   color: #4ade80;
-  font-size: 0.8125rem;
-  font-weight: 700;
   flex-shrink: 0;
 }
 
 .doneTaskTitle {
   color: var(--color-on-backdrop);
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
   text-decoration: line-through;
   text-decoration-color: rgb(255 255 255 / 35%);
 }
 
 .emptyNote {
   color: var(--color-on-backdrop-faint);
-  font-style: italic;
-  font-size: 0.9375rem;
+  font-size: var(--text-sm);
   margin: 0;
 }
 
 /* Bouton de retour discret : la journée est terminée, on ne s'attend pas à revenir au dashboard. */
 .finishedBack {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
   margin-top: var(--space-6);
   margin-bottom: var(--space-8);
-  opacity: 0.6;
-  transition: opacity 0.2s ease;
 }
 
 .finishedBack:hover,
@@ -653,7 +645,7 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--color-on-backdrop-faint);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   transition: color 0.4s ease;
 }
 
@@ -665,8 +657,8 @@
   height: 1.625rem;
   border: 1px solid rgb(255 255 255 / 18%);
   border-radius: 50%;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   transition:
     background 0.4s ease,
     border-color 0.4s ease,
@@ -908,4 +900,61 @@
   to {
     opacity: 0;
   }
+}
+
+/* L'écran est toujours sombre : les couleurs sémantiques du thème clair n'y seraient pas lisibles. */
+.screen {
+  --eod-overdue: #f2b8b5;
+}
+
+.taskDueOverdue {
+  color: var(--eod-overdue);
+  font-size: var(--text-xs);
+}
+
+.sectionHint {
+  margin: 0;
+  color: var(--color-on-backdrop-faint);
+  font-size: var(--text-xs);
+}
+
+.quickAddRow {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.quickAddRow .textInput {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.listSelect {
+  min-width: 9rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: var(--radius-md);
+  background: rgb(0 0 0 / 35%);
+  color: var(--color-on-backdrop);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.agendaTime {
+  min-width: 6.5rem;
+  flex-shrink: 0;
+  color: var(--color-on-backdrop-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.finishedMeta {
+  margin: 0 0 var(--space-3);
+  color: var(--color-on-backdrop-muted);
+  font-size: var(--text-sm);
+}
+
+.finishedActions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-3);
 }

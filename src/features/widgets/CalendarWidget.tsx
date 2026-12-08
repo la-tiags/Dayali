@@ -5,6 +5,7 @@ import {
   calendarItemKey,
   compareAgendaItems,
   eventsOnDate,
+  eventTimeRange,
   feedAccent,
 } from "../../lib/agenda";
 import type {
@@ -17,7 +18,7 @@ import type {
 } from "../../lib/contracts/types";
 import { getIpc } from "../../lib/ipc";
 import { countDueToday, filterForMaJournee } from "../../lib/reminders";
-import { formatLocalDateLong, localTimeInZone } from "../../lib/time";
+import { formatLocalDateLong } from "../../lib/time";
 import { useClock } from "../../lib/useClock";
 import { calendarView } from "./viewAdapters";
 import styles from "./widgets.module.css";
@@ -34,14 +35,6 @@ export interface CalendarWidgetProps {
   injectedError?: string;
   /** Rappels injectés (tests) : sert au compteur de la journée terminée. */
   injectedReminders?: readonly Reminder[];
-}
-
-/** Plage horaire lisible d'un événement, dans le fuseau d'origine de l'événement. */
-function eventTimeRange(item: CalendarItem, locale: string): string {
-  if ("date" in item.start) return "Journée entière";
-  const start = localTimeInZone(item.start.dateTime, item.start.timeZone, locale);
-  if ("date" in item.end) return start;
-  return `${start} – ${localTimeInZone(item.end.dateTime, item.end.timeZone, locale)}`;
 }
 
 /** Événement horaire complet : on peut le situer sur l'axe du temps. */

@@ -7,12 +7,13 @@
  * `appearance.accentColor` (couleur d'accent, format `#rrggbb`).
  */
 
-export type ThemeChoice = "auto" | "light" | "dark";
+export type ThemeChoice = "auto" | "light" | "dark" | "amoled";
 
 export const THEME_OPTIONS: readonly { readonly value: ThemeChoice; readonly label: string }[] = [
   { value: "auto", label: "Automatique" },
   { value: "light", label: "Clair" },
   { value: "dark", label: "Sombre" },
+  { value: "amoled", label: "AMOLED" },
 ];
 
 export interface AccentPreset {
@@ -83,8 +84,22 @@ export function normalizeAccent(value: string | null | undefined): string {
   return value && HEX_COLOR.test(value) ? value.toLowerCase() : DEFAULT_ACCENT;
 }
 
+/**
+ * Clé du cache lu par `public/appearance-boot.js` au démarrage.
+ * Garder les deux synchronisés.
+ */
+export const APPEARANCE_CACHE_KEY = "dayali.appearance";
+
+function rememberAppearance(theme: ThemeChoice, accent: string): void {
+  try {
+    window.localStorage.setItem(APPEARANCE_CACHE_KEY, JSON.stringify({ theme, accent }));
+  } catch {
+    // Stockage indisponible : le prochain démarrage utilisera simplement les valeurs par défaut.
+  }
+}
+
 export function isThemeChoice(value: unknown): value is ThemeChoice {
-  return value === "auto" || value === "light" || value === "dark";
+  return value === "auto" || value === "light" || value === "dark" || value === "amoled";
 }
 
 /**
@@ -101,10 +116,16 @@ export function applyAppearance(
     readonly accentColor?: string | undefined;
   } = {},
 ): void {
-  if (appearance.theme === "light" || appearance.theme === "dark") {
+  if (
+    appearance.theme === "light" ||
+    appearance.theme === "dark" ||
+    appearance.theme === "amoled"
+  ) {
     root.setAttribute("data-scheme", appearance.theme);
   } else {
     root.removeAttribute("data-scheme");
   }
-  root.style.setProperty("--accent-base", normalizeAccent(appearance.accentColor));
+  const accent = normalizeAccent(appearance.accentColor);
+  root.style.setProperty("--accent-base", accent);
+  rememberAppearance(isThemeChoice(appearance.theme) ? appearance.theme : "auto", accent);
 }
