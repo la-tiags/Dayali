@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "machineId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
   "name": "MacBook de Tiago",
   "platform": "macos",
@@ -51,6 +51,8 @@
   "localState": {
     "lastDayStartDate": "2026-10-26",
     "lastDayStartedAt": "2026-10-26T06:42:11.000Z",
+    "lastDayEndDate": "2026-10-25",
+    "lastDayEndedAt": "2026-10-25T21:12:40.000Z",
     "lateNightShownFor": null,
     "reminderHistory": [
       {

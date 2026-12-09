@@ -20,10 +20,9 @@ use uuid::Uuid;
 
 use crate::error::{DayaliError, ErrorCode};
 use crate::models::calendar::{
-    CalendarFeed, CalendarItem, FeedAddInput, FeedOccurrence, FeedSubscription,
-    LocalCalendarEvent,
+    CalendarFeed, CalendarItem, FeedAddInput, FeedOccurrence, FeedSubscription, LocalCalendarEvent,
 };
-use crate::models::common::{iso_now, is_uuid, AppPaths, Precondition};
+use crate::models::common::{is_uuid, iso_now, AppPaths, Precondition};
 use crate::services::feed_ics::{self, Window, MAX_FEED_BYTES};
 use crate::vault::{atomic, hash};
 
@@ -63,7 +62,9 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), DayaliError> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    FEEDS_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    FEEDS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 // ---------------------------------------------------------------------------
@@ -94,8 +95,12 @@ fn save(config_dir: &Path, feeds: &[FeedSubscription]) -> Result<(), DayaliError
         schema_version: 1,
         feeds: feeds.to_vec(),
     };
-    let bytes = serde_json::to_vec_pretty(&file)
-        .map_err(|_| DayaliError::new(ErrorCode::Internal, "sérialisation de feeds.json impossible"))?;
+    let bytes = serde_json::to_vec_pretty(&file).map_err(|_| {
+        DayaliError::new(
+            ErrorCode::Internal,
+            "sérialisation de feeds.json impossible",
+        )
+    })?;
     write_replacing(&config_dir.join(FEEDS_FILE), &bytes)
 }
 
@@ -103,7 +108,10 @@ fn save(config_dir: &Path, feeds: &[FeedSubscription]) -> Result<(), DayaliError
 pub fn normalize_url(raw: &str) -> Result<String, DayaliError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(DayaliError::schema_invalid("/url", "adresse du calendrier requise"));
+        return Err(DayaliError::schema_invalid(
+            "/url",
+            "adresse du calendrier requise",
+        ));
     }
     if trimmed.chars().count() > 2048 || trimmed.chars().any(char::is_whitespace) {
         return Err(DayaliError::schema_invalid(
@@ -138,13 +146,21 @@ fn validate_input(input: &FeedAddInput) -> Result<(String, String, Option<String
             "le nom doit comporter entre 1 et 80 caractères",
         ));
     }
-    let color = match input.color.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+    let color = match input
+        .color
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
         Some(color) => {
             let valid = color.len() == 7
                 && color.starts_with('#')
                 && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
             if !valid {
-                return Err(DayaliError::schema_invalid("/color", "couleur attendue : #RRGGBB"));
+                return Err(DayaliError::schema_invalid(
+                    "/color",
+                    "couleur attendue : #RRGGBB",
+                ));
             }
             Some(color.to_ascii_lowercase())
         }
@@ -248,7 +264,10 @@ async fn download(
             request = request.header(IF_MODIFIED_SINCE, modified);
         }
     }
-    let mut response = request.send().await.map_err(|error| describe_network_error(&error))?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(|error| describe_network_error(&error))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::NOT_MODIFIED && validators.is_some() {
@@ -262,7 +281,12 @@ async fn download(
                     .to_string(),
             )
         }
-        404 | 410 => return Err("Adresse introuvable : le calendrier n'existe plus ou le lien est incorrect.".to_string()),
+        404 | 410 => {
+            return Err(
+                "Adresse introuvable : le calendrier n'existe plus ou le lien est incorrect."
+                    .to_string(),
+            )
+        }
         429 => return Err("Le serveur limite les requêtes, réessayez plus tard.".to_string()),
         code => return Err(format!("Le serveur a répondu avec l'erreur {code}.")),
     }
@@ -310,7 +334,11 @@ async fn download(
 
 /// Télécharge un flux et met à jour son cache. Ne renvoie jamais d'erreur : un échec est noté dans
 /// `meta.error` et le dernier cache valide est **conservé**.
-async fn fetch_into_cache(client: &reqwest::Client, cache_dir: &Path, feed: &FeedSubscription) -> FeedMeta {
+async fn fetch_into_cache(
+    client: &reqwest::Client,
+    cache_dir: &Path,
+    feed: &FeedSubscription,
+) -> FeedMeta {
     let dir = cache_feeds_dir(cache_dir);
     let _ = fs::create_dir_all(&dir);
     let ics_path = dir.join(format!("{}.ics", feed.id));
@@ -337,7 +365,8 @@ async fn fetch_into_cache(client: &reqwest::Client, cache_dir: &Path, feed: &Fee
                 meta.error = None;
             }
             Err(_) => {
-                meta.error = Some("Impossible d'enregistrer le calendrier sur le disque.".to_string());
+                meta.error =
+                    Some("Impossible d'enregistrer le calendrier sur le disque.".to_string());
             }
         },
         Err(message) => meta.error = Some(message),
@@ -405,7 +434,10 @@ pub async fn add(paths: &AppPaths, input: FeedAddInput) -> Result<CalendarFeed, 
 
 pub fn remove(paths: &AppPaths, feed_id: &str) -> Result<(), DayaliError> {
     if !is_uuid(feed_id) {
-        return Err(DayaliError::schema_invalid("/feedId", "identifiant de calendrier invalide"));
+        return Err(DayaliError::schema_invalid(
+            "/feedId",
+            "identifiant de calendrier invalide",
+        ));
     }
     let _guard = lock();
     let config_dir = Path::new(&paths.config_dir);
@@ -413,7 +445,10 @@ pub fn remove(paths: &AppPaths, feed_id: &str) -> Result<(), DayaliError> {
     let before = feeds.len();
     feeds.retain(|feed| feed.id != feed_id);
     if feeds.len() == before {
-        return Err(DayaliError::new(ErrorCode::NotFound, "calendrier introuvable"));
+        return Err(DayaliError::new(
+            ErrorCode::NotFound,
+            "calendrier introuvable",
+        ));
     }
     save(config_dir, &feeds)?;
     remove_cache(Path::new(&paths.cache_dir), feed_id);
@@ -421,7 +456,10 @@ pub fn remove(paths: &AppPaths, feed_id: &str) -> Result<(), DayaliError> {
 }
 
 /// Actualise un calendrier (ou tous). Un échec garde le cache précédent et est noté dans l'état.
-pub async fn refresh(paths: &AppPaths, only: Option<&str>) -> Result<Vec<CalendarFeed>, DayaliError> {
+pub async fn refresh(
+    paths: &AppPaths,
+    only: Option<&str>,
+) -> Result<Vec<CalendarFeed>, DayaliError> {
     let feeds = load(Path::new(&paths.config_dir))?;
     let client = client()?;
     for feed in feeds
@@ -496,7 +534,10 @@ pub fn merge_items(
         .chain(feed.into_iter().map(CalendarItem::Feed))
         .collect();
     items.sort_by_cached_key(|item| match item {
-        CalendarItem::Local(event) => (feed_ics::sort_key(&event.start, display_tz), event.id.clone()),
+        CalendarItem::Local(event) => (
+            feed_ics::sort_key(&event.start, display_tz),
+            event.id.clone(),
+        ),
         CalendarItem::Feed(occurrence) => (
             feed_ics::sort_key(&occurrence.start, display_tz),
             format!("{}:{}", occurrence.calendar_id, occurrence.uid),
@@ -530,11 +571,16 @@ mod tests {
     /// Mini serveur HTTP : une réponse prête par connexion, requêtes renvoyées dans le canal.
     fn serve(responses: Vec<String>) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/prive/secret-token/basic.ics", listener.local_addr().unwrap());
+        let url = format!(
+            "http://{}/prive/secret-token/basic.ics",
+            listener.local_addr().unwrap()
+        );
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             for response in responses {
-                let Ok((mut stream, _)) = listener.accept() else { return };
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
                 let mut buffer = [0u8; 4096];
                 let mut request = String::new();
                 while !request.contains("\r\n\r\n") {
@@ -591,7 +637,14 @@ mod tests {
             "https://exemple.org/a.ics"
         );
         assert!(normalize_url("https://exemple.org/a.ics").is_ok());
-        for bad in ["", "   ", "file:///etc/passwd", "ftp://exemple.org/a.ics", "pas une url", "https://a b.org"] {
+        for bad in [
+            "",
+            "   ",
+            "file:///etc/passwd",
+            "ftp://exemple.org/a.ics",
+            "pas une url",
+            "https://a b.org",
+        ] {
             assert!(normalize_url(bad).is_err(), "{bad}");
         }
     }
@@ -620,7 +673,8 @@ mod tests {
 
         assert_eq!(list(&paths).unwrap(), vec![feed.clone()]);
 
-        let (items, warnings) = occurrences(&paths, "2026-10-27", "2026-10-27", chrono_tz::Europe::Paris);
+        let (items, warnings) =
+            occurrences(&paths, "2026-10-27", "2026-10-27", chrono_tz::Europe::Paris);
         assert!(warnings.is_empty());
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Rendez-vous");
@@ -713,7 +767,10 @@ mod tests {
         remove(&paths, &feed.id).unwrap();
         assert!(list(&paths).unwrap().is_empty());
         assert!(!cache.join(format!("{}.ics", feed.id)).exists());
-        assert_eq!(remove(&paths, &feed.id).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(
+            remove(&paths, &feed.id).unwrap_err().code,
+            ErrorCode::NotFound
+        );
         assert!(remove(&paths, "../../etc").is_err());
     }
 

@@ -45,3 +45,46 @@ pub fn day_mark_late_night_shown(
     let (root, machine_id, day_start_hour, time_zone) = vault_context(&state)?;
     machine::mark_late_night_shown(&root, &machine_id, day_start_hour, time_zone, at)
 }
+
+/// Marque la fin de journée (bilan du soir) de `logical_day` comme faite sur cette machine.
+///
+/// La journée est passée explicitement : un bilan terminé après `dayStartHour` concerne
+/// encore la veille. Idempotent par journée logique et par machine.
+#[tauri::command]
+pub fn day_end(
+    state: State<'_, AppState>,
+    logical_day: String,
+    at: String,
+) -> Result<DayState, DayaliError> {
+    let _guard = state.lock_writes()?;
+    let at = parse_at(&at)?;
+    let (root, machine_id, day_start_hour, time_zone) = vault_context(&state)?;
+    machine::day_end(
+        &root,
+        &machine_id,
+        day_start_hour,
+        time_zone,
+        &logical_day,
+        at,
+    )
+}
+
+/// Rouvre la fin de journée de `logical_day` : efface son marqueur sur cette machine.
+#[tauri::command]
+pub fn day_reopen(
+    state: State<'_, AppState>,
+    logical_day: String,
+    at: String,
+) -> Result<DayState, DayaliError> {
+    let _guard = state.lock_writes()?;
+    let at = parse_at(&at)?;
+    let (root, machine_id, day_start_hour, time_zone) = vault_context(&state)?;
+    machine::day_reopen(
+        &root,
+        &machine_id,
+        day_start_hour,
+        time_zone,
+        &logical_day,
+        at,
+    )
+}

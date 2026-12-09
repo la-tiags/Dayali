@@ -170,7 +170,9 @@ fn rename_replace(from: &Path, to: &Path) -> Result<(), DayaliError> {
                 if !transient || attempt + 1 == RENAME_ATTEMPTS {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(20 * u64::from(attempt + 1)));
+                std::thread::sleep(std::time::Duration::from_millis(
+                    20 * u64::from(attempt + 1),
+                ));
             }
         }
     }
@@ -196,7 +198,10 @@ fn sync_parent(target: &Path) -> Result<(), DayaliError> {
             {
                 Ok(())
             }
-            Err(error) => Err(DayaliError::from_io(&error, "synchronisation du dossier impossible")),
+            Err(error) => Err(DayaliError::from_io(
+                &error,
+                "synchronisation du dossier impossible",
+            )),
         }
     }
     #[cfg(not(unix))]
@@ -220,8 +225,9 @@ fn write_atomic_raw(
     ensure_payload_size(bytes)?;
     check_precondition(target, rel_path, expected)?;
 
-    fs::create_dir_all(tmp_dir)
-        .map_err(|error| DayaliError::from_io(&error, "création du dossier temporaire impossible"))?;
+    fs::create_dir_all(tmp_dir).map_err(|error| {
+        DayaliError::from_io(&error, "création du dossier temporaire impossible")
+    })?;
 
     let tmp_path = tmp_dir.join(format!("write-{}.tmp", Uuid::now_v7()));
     let mut guard = TempGuard(Some(tmp_path.clone()));
@@ -289,9 +295,9 @@ pub fn write_absolute_bytes(
     expected: Option<&Precondition>,
 ) -> Result<FileRef, DayaliError> {
     ensure_payload_size(bytes)?;
-    let parent = target.parent().ok_or_else(|| {
-        DayaliError::path_escape("fichier hors vault sans dossier parent")
-    })?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| DayaliError::path_escape("fichier hors vault sans dossier parent"))?;
     if !parent.is_dir() {
         return Err(DayaliError::new(
             ErrorCode::NotFound,
@@ -321,14 +327,9 @@ mod tests {
     fn creates_new_file_with_must_not_exist_and_returns_verified_ref() {
         let (_dir, root) = vault();
         let expected = Precondition::must_not_exist();
-        let file_ref = write_vault_bytes(
-            &root,
-            "config.json",
-            b"{\"a\":1}\n",
-            Some(&expected),
-            false,
-        )
-        .unwrap();
+        let file_ref =
+            write_vault_bytes(&root, "config.json", b"{\"a\":1}\n", Some(&expected), false)
+                .unwrap();
 
         assert_eq!(file_ref.rel_path, "config.json");
         assert_eq!(file_ref.size, 8);
@@ -374,8 +375,8 @@ mod tests {
         fs::write(root.join("config.json"), b"version 2").unwrap();
         let stale = Precondition::hash(hash::sha256_bytes(b"version 1"));
 
-        let error = write_vault_bytes(&root, "config.json", b"version 3", Some(&stale), false)
-            .unwrap_err();
+        let error =
+            write_vault_bytes(&root, "config.json", b"version 3", Some(&stale), false).unwrap_err();
         assert_eq!(error.code, ErrorCode::PreconditionFailed);
         assert_eq!(
             error.details.unwrap()["current"]["hash"],
@@ -407,10 +408,7 @@ mod tests {
         let error = write_vault_bytes(&root, "config.json", b"{\"x\":1}", Some(&expected), false)
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::PreconditionFailed);
-        assert_eq!(
-            error.details.unwrap()["current"]["mtime"],
-            current.mtime
-        );
+        assert_eq!(error.details.unwrap()["current"]["mtime"], current.mtime);
     }
 
     #[test]
@@ -464,10 +462,7 @@ mod tests {
             Some(&Precondition::must_not_exist()),
         )
         .unwrap();
-        assert_eq!(
-            first.rel_path,
-            paths::normalize_absolute_display(&target)
-        );
+        assert_eq!(first.rel_path, paths::normalize_absolute_display(&target));
 
         let stale = Precondition::hash(hash::sha256_bytes(b"autre"));
         let error =

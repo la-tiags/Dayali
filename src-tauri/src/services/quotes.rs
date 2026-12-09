@@ -223,7 +223,10 @@ mod tests {
 
     #[test]
     fn compact_keeps_unparseable_tombstones() {
-        let mut quotes = vec![quote("bad", Some("pas-une-date")), quote("old", Some("2026-01-01T00:00:00.000Z"))];
+        let mut quotes = vec![
+            quote("bad", Some("pas-une-date")),
+            quote("old", Some("2026-01-01T00:00:00.000Z")),
+        ];
         let removed = compact_tombstones(&mut quotes, now(), 30, 1000);
         // L'ancien lisible est retiré, l'illisible est conservé.
         assert_eq!(removed, 1);

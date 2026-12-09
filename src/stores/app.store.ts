@@ -67,6 +67,10 @@ export interface AppState {
     patch: import("../lib/contracts/types").DeepPartial<import("../lib/contracts/types").Config>,
   ) => Promise<boolean>;
   markLateNightShown: (at?: Date) => Promise<boolean>;
+  /** Enregistre la fin de journée de `logicalDay` sur cette machine (sans bloquer l'écran). */
+  endDay: (logicalDay: LocalDate, at?: Date) => Promise<boolean>;
+  /** Rouvre la fin de journée de `logicalDay`. */
+  reopenDay: (logicalDay: LocalDate, at?: Date) => Promise<boolean>;
   reloadConfig: () => Promise<void>;
   refreshMachineLocal: () => Promise<void>;
   dismissError: () => void;
@@ -553,6 +557,32 @@ export const useAppStore = create<AppState>()((set, get) => ({
       return true;
     } catch (error) {
       set({ busy: false, error: normalizeIpcError(error) });
+      return false;
+    }
+  },
+
+  // `endDay` / `reopenDay` n'utilisent pas `busy` : elles ne doivent ni bloquer l'écran de fin
+  // de journée ni faire apparaître la bannière de rechargement.
+  async endDay(logicalDay, at = new Date()) {
+    if (!get().vault) return false;
+    try {
+      const dayState = await getIpc().dayEnd({ logicalDay, at: at.toISOString() });
+      set({ dayState });
+      return true;
+    } catch (error) {
+      set({ error: normalizeIpcError(error) });
+      return false;
+    }
+  },
+
+  async reopenDay(logicalDay, at = new Date()) {
+    if (!get().vault) return false;
+    try {
+      const dayState = await getIpc().dayReopen({ logicalDay, at: at.toISOString() });
+      set({ dayState });
+      return true;
+    } catch (error) {
+      set({ error: normalizeIpcError(error) });
       return false;
     }
   },

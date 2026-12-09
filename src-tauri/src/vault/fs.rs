@@ -82,7 +82,11 @@ pub fn read_bytes_limited(path: &Path, max_bytes: usize) -> Result<Vec<u8>, Daya
 }
 
 /// Lit un fichier du vault en UTF-8 strict (pas de BOM toléré en silence).
-pub fn read_text(root: &Path, rel: &str, max_bytes: usize) -> Result<(String, FileRef), DayaliError> {
+pub fn read_text(
+    root: &Path,
+    rel: &str,
+    max_bytes: usize,
+) -> Result<(String, FileRef), DayaliError> {
     let resolved = paths::resolve_read(root, rel)?;
     let bytes = read_bytes_limited(&resolved.absolute, max_bytes)?;
     let file_ref = file_ref_resolved(&resolved)?;
@@ -98,9 +102,8 @@ pub fn decode_utf8(bytes: &[u8], label: &str) -> Result<String, DayaliError> {
             format!("{label} : BOM UTF-8 interdit (fichiers sans BOM)"),
         ));
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| {
-        DayaliError::schema_invalid("/", format!("{label} : encodage UTF-8 invalide"))
-    })
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| DayaliError::schema_invalid("/", format!("{label} : encodage UTF-8 invalide")))
 }
 
 /// `true` si le fichier existe (sans suivre un lien cassé).

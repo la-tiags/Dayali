@@ -105,7 +105,10 @@ pub fn nfc(value: &str) -> String {
 
 /// SHA-256 hexadécimal minuscule, 64 caractères.
 pub fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// UUID minuscule, version 1–8, variante RFC 4122 (motif de `common.$defs.uuid`).
@@ -162,7 +165,10 @@ pub fn is_semver(value: &str) -> bool {
     if parts.len() != 3 {
         return false;
     }
-    if !parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
+    if !parts
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
         return false;
     }
     match suffix {
@@ -186,7 +192,11 @@ pub fn is_project_id(value: &str) -> bool {
     };
     let (slug, suffix_with_sep) = value.split_at(index);
     let suffix = &suffix_with_sep[2..];
-    if suffix.len() != 8 || !suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if suffix.len() != 8
+        || !suffix
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return false;
     }
     if slug.is_empty() || slug.starts_with('-') || slug.ends_with('-') || slug.contains("--") {
@@ -216,7 +226,10 @@ pub fn is_time_zone_name(value: &str) -> bool {
             has_separator = true;
             continue;
         }
-        let allowed = character.is_ascii_alphanumeric() || character == '_' || character == '+' || character == '-';
+        let allowed = character.is_ascii_alphanumeric()
+            || character == '_'
+            || character == '+'
+            || character == '-';
         if !allowed {
             return false;
         }

@@ -29,6 +29,7 @@ import { systemTimeZone } from "../time";
 import type {
   CalendarListInput,
   ConfigPatchInput,
+  DayEndInput,
   DayStartInput,
   HomePhoto,
   IpcApi,
@@ -124,6 +125,8 @@ function defaultLocalState(): LocalState {
   return {
     lastDayStartDate: null,
     lastDayStartedAt: null,
+    lastDayEndDate: null,
+    lastDayEndedAt: null,
     lateNightShownFor: null,
     reminderHistory: [],
     homeImageFolder: null,
@@ -308,6 +311,8 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       dayStartHour: vault.config.dayStartHour,
       started: vault.localState.lastDayStartDate === logical,
       lastDayStartedAt: vault.localState.lastDayStartedAt,
+      ended: vault.localState.lastDayEndDate === logical,
+      lastDayEndedAt: vault.localState.lastDayEndedAt,
       lateNightShownFor: vault.localState.lateNightShownFor,
       carryOverCandidates: carryOverCandidates(reminders, vault.localState, logical),
       carryOverWarnings: [...(options.dayStateWarnings ?? [])],
@@ -503,6 +508,30 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         ...vault.localState,
         lateNightShownFor: logicalDay(at, vault.config.dayStartHour, timeZone),
       };
+      return dayStateAt(vault, at);
+    },
+
+    async dayEnd(input: DayEndInput): Promise<DayState> {
+      const vault = requireVault();
+      const at = new Date(input.at);
+      if (Number.isNaN(at.getTime())) throw new IpcError("E_INTERNAL", "Instant invalide.");
+      if (vault.localState.lastDayEndDate !== input.logicalDay) {
+        vault.localState = {
+          ...vault.localState,
+          lastDayEndDate: input.logicalDay,
+          lastDayEndedAt: at.toISOString(),
+        };
+      }
+      return dayStateAt(vault, at);
+    },
+
+    async dayReopen(input: DayEndInput): Promise<DayState> {
+      const vault = requireVault();
+      const at = new Date(input.at);
+      if (Number.isNaN(at.getTime())) throw new IpcError("E_INTERNAL", "Instant invalide.");
+      if (vault.localState.lastDayEndDate === input.logicalDay) {
+        vault.localState = { ...vault.localState, lastDayEndDate: null, lastDayEndedAt: null };
+      }
       return dayStateAt(vault, at);
     },
 

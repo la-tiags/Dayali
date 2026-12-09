@@ -122,9 +122,8 @@ pub async fn daily(
     validate_date(logical_date)?;
 
     let dir = data_dir.join("home-photos");
-    std::fs::create_dir_all(&dir).map_err(|error| {
-        DayaliError::from_io(&error, "préparation du cache de photo d'accueil")
-    })?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| DayaliError::from_io(&error, "préparation du cache de photo d'accueil"))?;
     let days_path = dir.join("days.json");
     let history_path = dir.join("history.json");
 
@@ -369,10 +368,7 @@ mod tests {
     fn query_defaults_to_landscape_and_is_bounded() {
         assert_eq!(sanitize_query(None), "landscape");
         assert_eq!(sanitize_query(Some("   ")), "landscape");
-        assert_eq!(
-            sanitize_query(Some("  mountain   lake  ")),
-            "mountain lake"
-        );
+        assert_eq!(sanitize_query(Some("  mountain   lake  ")), "mountain lake");
         assert_eq!(sanitize_query(Some(&"a".repeat(200))).chars().count(), 120);
     }
 

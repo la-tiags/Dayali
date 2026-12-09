@@ -7,9 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::DayaliError;
-use crate::models::common::{
-    is_absolute_path, is_uuid, nfc, parse_iso, SCHEMA_VERSION,
-};
+use crate::models::common::{is_absolute_path, is_uuid, nfc, parse_iso, SCHEMA_VERSION};
 
 pub const RECENT_VAULTS_LIMIT: usize = 10;
 
@@ -180,7 +178,14 @@ mod tests {
         assert_eq!(local.last_vault_path.as_deref(), Some("/tmp/vault-14"));
         let again = local.with_vault_opened("/tmp/vault-5");
         assert_eq!(again.recent_vaults[0], "/tmp/vault-5");
-        assert_eq!(again.recent_vaults.iter().filter(|p| *p == "/tmp/vault-5").count(), 1);
+        assert_eq!(
+            again
+                .recent_vaults
+                .iter()
+                .filter(|p| *p == "/tmp/vault-5")
+                .count(),
+            1
+        );
         again.validate().unwrap();
     }
 

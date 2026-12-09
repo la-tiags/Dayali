@@ -110,6 +110,9 @@ export interface Config {
 export interface LocalState {
   readonly lastDayStartDate: LocalDate | null;
   readonly lastDayStartedAt: IsoDateTime | null;
+  /** Journée logique dont la fin de journée a été faite sur cette machine. */
+  readonly lastDayEndDate: LocalDate | null;
+  readonly lastDayEndedAt: IsoDateTime | null;
   readonly lateNightShownFor: LocalDate | null;
   readonly reminderHistory: readonly ReminderHistoryEntry[];
   readonly homeImageFolder: string | null;
@@ -167,6 +170,9 @@ export interface DayState {
   readonly dayStartHour: number;
   readonly started: boolean;
   readonly lastDayStartedAt: IsoDateTime | null;
+  /** La fin de journée (bilan du soir) de cette journée logique est faite sur cette machine. */
+  readonly ended: boolean;
+  readonly lastDayEndedAt: IsoDateTime | null;
   readonly lateNightShownFor: LocalDate | null;
   readonly carryOverCandidates: readonly Reminder[];
   /**

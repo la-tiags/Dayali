@@ -52,6 +52,13 @@ export interface DayStartInput {
   readonly at: string;
 }
 
+export interface DayEndInput {
+  /** Journée logique concernée : un bilan terminé après `dayStartHour` concerne encore la veille. */
+  readonly logicalDay: LocalDate;
+  /** Instant RFC 3339 de l'action (horloge injectable). */
+  readonly at: string;
+}
+
 /** Fenêtre d'interrogation de l'agenda (`from` inclus, `to` inclus). */
 export interface CalendarListInput {
   readonly from: LocalDate;
@@ -154,6 +161,10 @@ export interface IpcApi {
   dayStateGet(): Promise<DayState>;
   dayStart(input: DayStartInput): Promise<DayState>;
   dayMarkLateNightShown(input: DayStartInput): Promise<DayState>;
+  /** Marque la fin de journée de `logicalDay` comme faite sur cette machine (idempotent). */
+  dayEnd(input: DayEndInput): Promise<DayState>;
+  /** Rouvre la fin de journée de `logicalDay` (efface son marqueur). */
+  dayReopen(input: DayEndInput): Promise<DayState>;
 
   // Module Agenda (étape (c)) : calendrier local (`calendar/*.ics`) + flux iCal en lecture seule.
   calendarList(input: CalendarListInput): Promise<CalendarListResult>;

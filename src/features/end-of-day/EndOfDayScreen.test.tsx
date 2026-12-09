@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Reminder, ReminderList } from "../../lib/contracts/types";
+import type { LocalDate, Reminder, ReminderList } from "../../lib/contracts/types";
 import { configureIpc, resetIpc } from "../../lib/ipc";
 import { createMockIpc, MOCK_MACHINE_ID } from "../../lib/ipc/mock";
 import { resetAppStore, useAppStore } from "../../stores/app.store";
@@ -62,10 +62,15 @@ describe("EndOfDayScreen", () => {
     }
   }
 
-  function renderScreen() {
+  function renderScreen(logicalDate: LocalDate = "2026-10-26") {
     return render(
       <MemoryRouter>
-        <EndOfDayScreen now={NOW} timeZone="Europe/Paris" locale="fr-FR" logicalDate="2026-10-26" />
+        <EndOfDayScreen
+          now={NOW}
+          timeZone="Europe/Paris"
+          locale="fr-FR"
+          logicalDate={logicalDate}
+        />
       </MemoryRouter>,
     );
   }
@@ -297,24 +302,50 @@ describe("EndOfDayScreen", () => {
     expect(deleteSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("mémorise la fin de journée, l'affiche terminée au retour et permet de la rouvrir", async () => {
-    await seed([MOCK_REMINDER]);
-    const first = renderScreen();
+  it("mémorise la fin de journée dans le fichier machine, l'affiche terminée au retour et permet de la rouvrir", async () => {
+    // Journée logique de « maintenant » (27/10 à 10 h) : c'est celle que le fichier machine connaît.
+    const ipc = await seed([MOCK_REMINDER]);
+    const dayEndSpy = vi.spyOn(ipc, "dayEnd");
+    const first = renderScreen("2026-10-27");
 
     expect(await screen.findByRole("heading", { name: "Fin de journée" })).toBeInTheDocument();
     next(3);
     fireEvent.click(screen.getByRole("button", { name: /Bonne soirée/i }));
     expect(await screen.findByRole("heading", { name: "Bonne soirée" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAppStore.getState().dayState?.ended).toBe(true);
+    });
+    expect(dayEndSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalDay: "2026-10-27", at: NOW.toISOString() }),
+    );
     first.unmount();
 
     // Retour sur l'écran : la soirée est déjà faite, inutile de tout refaire.
-    renderScreen();
+    renderScreen("2026-10-27");
     expect(await screen.findByRole("heading", { name: "Bonne soirée" })).toBeInTheDocument();
     expect(screen.getByText(/Terminée à 10:00/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Rouvrir la fin de journée/i }));
     expect(await screen.findByRole("heading", { name: "Fin de journée" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Progression" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAppStore.getState().dayState?.ended).toBe(false);
+    });
+  });
+
+  it("marque la journée figée de l'écran, pas celle de l'instant, quand le bilan finit après dayStartHour", async () => {
+    const ipc = await seed([MOCK_REMINDER]);
+    const dayEndSpy = vi.spyOn(ipc, "dayEnd");
+    renderScreen("2026-10-26"); // la soirée du 26, alors que « maintenant » est déjà le 27
+
+    expect(await screen.findByRole("heading", { name: "Fin de journée" })).toBeInTheDocument();
+    next(3);
+    fireEvent.click(screen.getByRole("button", { name: /Bonne soirée/i }));
+    await waitFor(() => {
+      expect(dayEndSpy).toHaveBeenCalledWith(expect.objectContaining({ logicalDay: "2026-10-26" }));
+    });
+    // La journée en cours (le 27) n'est, elle, pas terminée.
+    expect(useAppStore.getState().dayState?.ended).toBe(false);
   });
 
   it("garde la date de la soirée quand le jour logique change pendant le bilan", async () => {

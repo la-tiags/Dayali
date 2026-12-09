@@ -8,9 +8,9 @@
 //! Invariant : `calendar-event.id` == stem du fichier `calendar/<id>.ics` == UID
 //! sans suffixe (`<id>@dayali.local`).
 
-use chrono::{DateTime, NaiveDate, Utc};
 #[cfg(test)]
 use chrono::TimeZone;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DayaliError;
@@ -23,9 +23,7 @@ use crate::models::common::{is_local_date, is_uuid, parse_iso};
 pub enum EventTimePoint {
     /// Journée entière : date civile `YYYY-MM-DD` (DTSTART/DTEND `VALUE=DATE`,
     /// DTEND exclusif).
-    Date {
-        date: String,
-    },
+    Date { date: String },
     /// Horaire : instant UTC + fuseau d'origine (TZID / `X-DAYALI-TZID`).
     DateTime {
         #[serde(rename = "dateTime")]
@@ -47,8 +45,12 @@ impl EventTimePoint {
     /// Date civile du point temporel (journée entière ou date d'occurrence).
     pub fn date_only(&self) -> NaiveDate {
         match self {
-            EventTimePoint::Date { date } => NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap_or_default(),
-            EventTimePoint::DateTime { date_time, .. } => date_time.with_timezone(&Utc).date_naive(),
+            EventTimePoint::Date { date } => {
+                NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap_or_default()
+            }
+            EventTimePoint::DateTime { date_time, .. } => {
+                date_time.with_timezone(&Utc).date_naive()
+            }
         }
     }
 }
@@ -135,59 +137,74 @@ impl LocalCalendarEvent {
     pub fn validate(&self) -> Result<(), DayaliError> {
         let base = crate::error::DayaliError::schema_invalid("/", "événement local invalide");
         if !is_uuid(&self.id) {
-            return Err(base.clone().with_details(serde_json::json!({ "field": "id" })));
+            return Err(base
+                .clone()
+                .with_details(serde_json::json!({ "field": "id" })));
         }
         if self.uid != format!("{}@dayali.local", self.id) {
-            return Err(base.clone().with_details(serde_json::json!({ "field": "uid" })));
+            return Err(base
+                .clone()
+                .with_details(serde_json::json!({ "field": "uid" })));
         }
         if self.calendar_id != "local" {
-            return Err(base.clone().with_details(serde_json::json!({ "field": "calendarId" })));
+            return Err(base
+                .clone()
+                .with_details(serde_json::json!({ "field": "calendarId" })));
         }
         let title_len = self.title.chars().count();
         if title_len == 0 || title_len > 300 {
-            return Err(base.clone().with_details(serde_json::json!({ "field": "title" })));
+            return Err(base
+                .clone()
+                .with_details(serde_json::json!({ "field": "title" })));
         }
         if let Some(description) = &self.description {
             if description.chars().count() > 20_000 {
-                return Err(base.clone().with_details(serde_json::json!({ "field": "description" })));
+                return Err(base
+                    .clone()
+                    .with_details(serde_json::json!({ "field": "description" })));
             }
         }
         if let Some(location) = &self.location {
             if location.chars().count() > 500 {
-                return Err(base.clone().with_details(serde_json::json!({ "field": "location" })));
+                return Err(base
+                    .clone()
+                    .with_details(serde_json::json!({ "field": "location" })));
             }
         }
         match (&self.start, &self.end) {
             (EventTimePoint::Date { date }, EventTimePoint::Date { date: end_date }) => {
                 if !is_local_date(date) || !is_local_date(end_date) || end_date <= date {
-                    return Err(base.clone().with_details(serde_json::json!({ "field": "end" })));
+                    return Err(base
+                        .clone()
+                        .with_details(serde_json::json!({ "field": "end" })));
                 }
             }
             (
                 EventTimePoint::DateTime {
-                    date_time: start,
-                    ..
+                    date_time: start, ..
                 },
-                EventTimePoint::DateTime {
-                    date_time: end,
-                    ..
-                },
+                EventTimePoint::DateTime { date_time: end, .. },
             ) => {
                 if end <= start {
-                    return Err(base.clone().with_details(serde_json::json!({ "field": "end" })));
+                    return Err(base
+                        .clone()
+                        .with_details(serde_json::json!({ "field": "end" })));
                 }
             }
             _ => {
-                return Err(base.clone().with_details(serde_json::json!({ "field": "start" })));
+                return Err(base
+                    .clone()
+                    .with_details(serde_json::json!({ "field": "start" })));
             }
         }
         if !self.all_day {
             if let EventTimePoint::DateTime { time_zone, .. } = &self.start {
                 if !crate::models::common::is_time_zone_name(time_zone) {
-                    return Err(
-                        crate::error::DayaliError::schema_invalid("/", "événement local : fuseau invalide")
-                            .with_details(serde_json::json!({ "field": "start.timeZone" })),
-                    );
+                    return Err(crate::error::DayaliError::schema_invalid(
+                        "/",
+                        "événement local : fuseau invalide",
+                    )
+                    .with_details(serde_json::json!({ "field": "start.timeZone" })));
                 }
             }
         }
@@ -246,28 +263,32 @@ pub struct FeedOccurrence {
 impl FeedOccurrence {
     pub fn validate(&self) -> Result<(), DayaliError> {
         if self.calendar_id.is_empty() || self.calendar_id == "local" {
-            return Err(
-                crate::error::DayaliError::schema_invalid("/", "occurrence de flux : calendarId invalide")
-                    .with_details(serde_json::json!({ "field": "calendarId" })),
-            );
+            return Err(crate::error::DayaliError::schema_invalid(
+                "/",
+                "occurrence de flux : calendarId invalide",
+            )
+            .with_details(serde_json::json!({ "field": "calendarId" })));
         }
         if !self.read_only {
-            return Err(
-                crate::error::DayaliError::schema_invalid("/", "occurrence de flux : lecture seule")
-                    .with_details(serde_json::json!({ "field": "readOnly" })),
-            );
+            return Err(crate::error::DayaliError::schema_invalid(
+                "/",
+                "occurrence de flux : lecture seule",
+            )
+            .with_details(serde_json::json!({ "field": "readOnly" })));
         }
         if self.start.date_only() > self.end.date_only() {
-            return Err(
-                crate::error::DayaliError::schema_invalid("/", "occurrence de flux : fin avant début")
-                    .with_details(serde_json::json!({ "field": "end" })),
-            );
+            return Err(crate::error::DayaliError::schema_invalid(
+                "/",
+                "occurrence de flux : fin avant début",
+            )
+            .with_details(serde_json::json!({ "field": "end" })));
         }
         if self.title.chars().count() == 0 {
-            return Err(
-                crate::error::DayaliError::schema_invalid("/", "occurrence de flux : titre requis")
-                    .with_details(serde_json::json!({ "field": "title" })),
-            );
+            return Err(crate::error::DayaliError::schema_invalid(
+                "/",
+                "occurrence de flux : titre requis",
+            )
+            .with_details(serde_json::json!({ "field": "title" })));
         }
         Ok(())
     }
@@ -354,7 +375,9 @@ mod tests {
     #[test]
     fn event_time_point_round_trips_iso_datetime() {
         let point = EventTimePoint::DateTime {
-            date_time: chrono::Utc.with_ymd_and_hms(2026, 10, 27, 8, 30, 0).unwrap(),
+            date_time: chrono::Utc
+                .with_ymd_and_hms(2026, 10, 27, 8, 30, 0)
+                .unwrap(),
             time_zone: "Europe/Paris".to_string(),
         };
         assert_eq!(point.to_iso(), "2026-10-27T08:30:00.000Z");
@@ -369,11 +392,15 @@ mod tests {
             "Point projet Dayali",
             false,
             EventTimePoint::DateTime {
-                date_time: chrono::Utc.with_ymd_and_hms(2026, 10, 27, 8, 30, 0).unwrap(),
+                date_time: chrono::Utc
+                    .with_ymd_and_hms(2026, 10, 27, 8, 30, 0)
+                    .unwrap(),
                 time_zone: "Europe/Paris".to_string(),
             },
             EventTimePoint::DateTime {
-                date_time: chrono::Utc.with_ymd_and_hms(2026, 10, 27, 9, 30, 0).unwrap(),
+                date_time: chrono::Utc
+                    .with_ymd_and_hms(2026, 10, 27, 9, 30, 0)
+                    .unwrap(),
                 time_zone: "Europe/Paris".to_string(),
             },
             EventStatus::Confirmed,
@@ -404,11 +431,16 @@ mod tests {
         assert_eq!(date_back, date);
 
         let dt = EventTimePoint::DateTime {
-            date_time: chrono::Utc.with_ymd_and_hms(2026, 10, 27, 8, 30, 0).unwrap(),
+            date_time: chrono::Utc
+                .with_ymd_and_hms(2026, 10, 27, 8, 30, 0)
+                .unwrap(),
             time_zone: "Europe/Paris".to_string(),
         };
         let dt_json = serde_json::to_string(&dt).unwrap();
-        assert_eq!(dt_json, r#"{"dateTime":"2026-10-27T08:30:00Z","timeZone":"Europe/Paris"}"#);
+        assert_eq!(
+            dt_json,
+            r#"{"dateTime":"2026-10-27T08:30:00Z","timeZone":"Europe/Paris"}"#
+        );
         let dt_back: EventTimePoint = serde_json::from_str(&dt_json).unwrap();
         assert_eq!(dt_back, dt);
 
@@ -422,7 +454,8 @@ mod tests {
         let occurrence = FeedOccurrence {
             calendar_id: "feed-google-personal@group.calendar.google.com".to_string(),
             uid: "3f8a1b2c-1111-2222-3333-444455556666@group.calendar.google.com".to_string(),
-            series_uid: "3f8a1b2c-1111-2222-3333-444455556666@group.calendar.google.com".to_string(),
+            series_uid: "3f8a1b2c-1111-2222-3333-444455556666@group.calendar.google.com"
+                .to_string(),
             occurrence_start: EventTimePoint::Date {
                 date: "2026-10-29".to_string(),
             },

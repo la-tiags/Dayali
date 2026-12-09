@@ -1362,11 +1362,23 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let before = std::fs::read(&path).unwrap();
         let (items, warnings) = list_tolerant(&h.root).unwrap();
-        assert_eq!(items[0].status, ReminderStatus::Unknown("future-status".to_string()));
-        assert!(warnings.iter().any(|warning| warning.contains("non modifiable")));
+        assert_eq!(
+            items[0].status,
+            ReminderStatus::Unknown("future-status".to_string())
+        );
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("non modifiable")));
         let mut incoming = items[0].clone();
         incoming.title = "ne doit pas écrire".to_string();
-        let error = save(&h.root, incoming, Some(&get_file_ref(&h.root, &reminder.id).unwrap().hash), &h.machine_id, instant(T1)).unwrap_err();
+        let error = save(
+            &h.root,
+            incoming,
+            Some(&get_file_ref(&h.root, &reminder.id).unwrap().hash),
+            &h.machine_id,
+            instant(T1),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
@@ -1380,7 +1392,10 @@ mod tests {
         let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         value.as_object_mut().unwrap().remove("abandonedAt");
         std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-        assert_eq!(read_reminder(&h.root, &reminder.id).unwrap().abandoned_at, None);
+        assert_eq!(
+            read_reminder(&h.root, &reminder.id).unwrap().abandoned_at,
+            None
+        );
         let before = get_file_ref(&h.root, &reminder.id).unwrap().hash;
         let mut incoming = read_reminder(&h.root, &reminder.id).unwrap();
         incoming.title = "mise à jour explicite".to_string();
@@ -1531,15 +1546,38 @@ mod tests {
         let mut incoming = read_reminder(&h.root, &created.id).unwrap();
         incoming.title = "Titre modifié".to_string();
         incoming.recurrence = None;
-        save(&h.root, incoming, Some(&current.hash), &h.machine_id, instant(T1)).unwrap();
+        save(
+            &h.root,
+            incoming,
+            Some(&current.hash),
+            &h.machine_id,
+            instant(T1),
+        )
+        .unwrap();
 
         let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(written["futureNumber"], 42);
-        assert_eq!(written["futureArray"], serde_json::json!(["a", {"nested": true}]));
+        assert_eq!(
+            written["futureArray"],
+            serde_json::json!(["a", {"nested": true}])
+        );
         assert_eq!(written["recurrence"]["futureNestedNumber"], 7);
-        assert_eq!(written["recurrence"]["futureNestedArray"], serde_json::json!([1, 2, 3]));
-        assert_eq!(read_reminder(&h.root, &created.id).unwrap().title, "Titre modifié");
-        assert_eq!(read_reminder(&h.root, &created.id).unwrap().recurrence.unwrap().extra["futureNestedNumber"], 7);
+        assert_eq!(
+            written["recurrence"]["futureNestedArray"],
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(
+            read_reminder(&h.root, &created.id).unwrap().title,
+            "Titre modifié"
+        );
+        assert_eq!(
+            read_reminder(&h.root, &created.id)
+                .unwrap()
+                .recurrence
+                .unwrap()
+                .extra["futureNestedNumber"],
+            7
+        );
     }
 
     #[test]
@@ -1550,7 +1588,8 @@ mod tests {
         let path = reminder_path(&h, &created.id);
         let mut enriched: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         enriched["futureNumber"] = serde_json::json!(42);
-        enriched["futureArray"] = serde_json::json!(["incoming", {"nestedNumber": 7, "nestedArray": [1, 2]}]);
+        enriched["futureArray"] =
+            serde_json::json!(["incoming", {"nestedNumber": 7, "nestedArray": [1, 2]}]);
         let before = serde_json::to_vec_pretty(&enriched).unwrap();
         std::fs::write(&path, &before).unwrap();
         let current = get_file_ref(&h.root, &created.id).unwrap();
@@ -1579,7 +1618,10 @@ mod tests {
         );
         let current_reminder = read_reminder(&h.root, &created.id).unwrap();
         assert_eq!(current_reminder.extra["futureNumber"], 42);
-        assert_eq!(current_reminder.extra["futureArray"], serde_json::json!(["incoming", {"nestedNumber": 7, "nestedArray": [1, 2]}]));
+        assert_eq!(
+            current_reminder.extra["futureArray"],
+            serde_json::json!(["incoming", {"nestedNumber": 7, "nestedArray": [1, 2]}])
+        );
         assert_eq!(current_reminder.title, created.title);
 
         let conflicts = conflict_copies(&h.root);

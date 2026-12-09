@@ -41,7 +41,8 @@ pub fn calendar_list(
 ) -> Result<CalendarListResult, DayaliError> {
     let (root, _) = vault_ids(&state)?;
     let display_tz = time_zone(&state);
-    let (local, mut warnings) = svc::list_window(&root, &display_tz.to_string(), &from, &to, display_tz)?;
+    let (local, mut warnings) =
+        svc::list_window(&root, &display_tz.to_string(), &from, &to, display_tz)?;
     let (feed_items, feed_warnings) = feeds::occurrences(&state.paths, &from, &to, display_tz);
     warnings.extend(feed_warnings);
     Ok(CalendarListResult {

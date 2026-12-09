@@ -18,7 +18,11 @@
     "localState"
   ],
   "properties": {
-    "schemaVersion": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/schemaVersion" },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2,
+      "description": "Version du format de machines/<id>.json. Incrémentée uniquement en cas de migration (services/migrations.rs). v2 : localState gagne lastDayEndDate et lastDayEndedAt."
+    },
     "machineId": { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/machineId" },
     "name": {
       "type": "string",
@@ -143,6 +147,8 @@
       "required": [
         "lastDayStartDate",
         "lastDayStartedAt",
+        "lastDayEndDate",
+        "lastDayEndedAt",
         "lateNightShownFor",
         "reminderHistory",
         "homeImageFolder",
@@ -157,6 +163,19 @@
           "description": "Journée logique du dernier « Démarrer la journée » sur cette machine. Décidé le 27/10/2026 : stocké uniquement ici, jamais dans config.json ; démarrer sur une machine ne masque pas l'accueil sur une autre."
         },
         "lastDayStartedAt": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
+            { "type": "null" }
+          ]
+        },
+        "lastDayEndDate": {
+          "oneOf": [
+            { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/localDate" },
+            { "type": "null" }
+          ],
+          "description": "Journée logique dont la fin de journée (bilan du soir) a été faite sur cette machine. Passée explicitement : un bilan terminé après dayStartHour concerne encore la veille."
+        },
+        "lastDayEndedAt": {
           "oneOf": [
             { "$ref": "https://schemas.dayali.app/common.schema.json#/$defs/timestamp" },
             { "type": "null" }

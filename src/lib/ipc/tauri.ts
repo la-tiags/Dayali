@@ -65,6 +65,9 @@ export const tauriIpc: IpcApi = {
   dayStart: (input) => invoke<DayState>("day_start", { at: input.at }),
 
   dayMarkLateNightShown: (input) => invoke<DayState>("day_mark_late_night_shown", { at: input.at }),
+  dayEnd: (input) => invoke<DayState>("day_end", { logicalDay: input.logicalDay, at: input.at }),
+  dayReopen: (input) =>
+    invoke<DayState>("day_reopen", { logicalDay: input.logicalDay, at: input.at }),
 
   calendarList: (input: CalendarListInput) =>
     invoke<CalendarListResult>("calendar_list", { from: input.from, to: input.to }),

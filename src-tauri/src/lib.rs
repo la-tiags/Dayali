@@ -119,6 +119,8 @@ pub fn run() {
             commands::day::day_state_get,
             commands::day::day_start,
             commands::day::day_mark_late_night_shown,
+            commands::day::day_end,
+            commands::day::day_reopen,
             commands::reminder::reminder_list,
             commands::reminder::reminder_save,
             commands::reminder::reminder_delete,

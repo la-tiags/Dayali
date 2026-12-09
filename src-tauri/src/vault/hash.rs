@@ -39,9 +39,8 @@ pub fn sha256_reader<R: Read>(mut reader: R) -> Result<String, DayaliError> {
 
 /// SHA-256 + taille d'un fichier. Ne charge jamais le fichier entier en mémoire.
 pub fn sha256_file(path: &Path) -> Result<(String, u64), DayaliError> {
-    let file = File::open(path).map_err(|error| {
-        DayaliError::from_io(&error, "fichier introuvable pour le hachage")
-    })?;
+    let file = File::open(path)
+        .map_err(|error| DayaliError::from_io(&error, "fichier introuvable pour le hachage"))?;
     let reader = std::io::BufReader::with_capacity(HASH_CHUNK_BYTES, file);
     let hash = sha256_reader(reader)?;
     let size = std::fs::metadata(path)
@@ -88,7 +87,13 @@ mod tests {
 
     #[test]
     fn streaming_matches_in_memory_at_chunk_boundaries() {
-        for size in [0_usize, 1, HASH_CHUNK_BYTES - 1, HASH_CHUNK_BYTES, HASH_CHUNK_BYTES + 7] {
+        for size in [
+            0_usize,
+            1,
+            HASH_CHUNK_BYTES - 1,
+            HASH_CHUNK_BYTES,
+            HASH_CHUNK_BYTES + 7,
+        ] {
             let data: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
             let streaming = sha256_reader(Cursor::new(data.clone())).unwrap();
             assert_eq!(streaming, sha256_bytes(&data), "taille {size}");

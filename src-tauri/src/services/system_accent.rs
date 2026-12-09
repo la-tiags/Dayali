@@ -99,7 +99,9 @@ fn windows_accent_color() -> Option<String> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let token = text.split_whitespace().find(|part| part.starts_with("0x"))?;
+    let token = text
+        .split_whitespace()
+        .find(|part| part.starts_with("0x"))?;
     let value = u32::from_str_radix(&token[2..], 16).ok()?;
     Some(format!("#{:06x}", value & 0x00ff_ffff))
 }

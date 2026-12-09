@@ -975,7 +975,12 @@ mod tests {
         let unknown = calendar(
             "BEGIN:VEVENT\r\nUID:u@x\r\nDTSTART;TZID=Mars/Olympus:20261020T090000\r\nSUMMARY:?\r\nEND:VEVENT\r\n",
         );
-        let (out, warnings) = run(&unknown, "2026-10-20", "2026-10-20", chrono_tz::Europe::Paris);
+        let (out, warnings) = run(
+            &unknown,
+            "2026-10-20",
+            "2026-10-20",
+            chrono_tz::Europe::Paris,
+        );
         assert_eq!(out.len(), 1);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("Mars/Olympus"));
@@ -1005,12 +1010,20 @@ mod tests {
         let base = "BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=Europe/Paris:20261102T100000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=Europe/Paris:20261104T100000\r\nSUMMARY:Série\r\nEND:VEVENT\r\n";
         let moved = "BEGIN:VEVENT\r\nUID:s@x\r\nRECURRENCE-ID;TZID=Europe/Paris:20261105T100000\r\nDTSTART;TZID=Europe/Paris:20261105T140000\r\nSUMMARY:déplacé\r\nEND:VEVENT\r\n";
         let paris = chrono_tz::Europe::Paris;
-        let (out, _) = run(&calendar(&format!("{base}{moved}")), "2026-11-01", "2026-11-30", paris);
+        let (out, _) = run(
+            &calendar(&format!("{base}{moved}")),
+            "2026-11-01",
+            "2026-11-30",
+            paris,
+        );
         let seen: Vec<_> = out
             .iter()
             .map(|o| {
                 (
-                    utc(&o.start).with_timezone(&paris).format("%d %H:%M").to_string(),
+                    utc(&o.start)
+                        .with_timezone(&paris)
+                        .format("%d %H:%M")
+                        .to_string(),
                     o.title.clone(),
                 )
             })
@@ -1026,7 +1039,12 @@ mod tests {
         );
 
         let cancelled = "BEGIN:VEVENT\r\nUID:s@x\r\nRECURRENCE-ID;TZID=Europe/Paris:20261105T100000\r\nDTSTART;TZID=Europe/Paris:20261105T100000\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n";
-        let (out, _) = run(&calendar(&format!("{base}{cancelled}")), "2026-11-01", "2026-11-30", paris);
+        let (out, _) = run(
+            &calendar(&format!("{base}{cancelled}")),
+            "2026-11-01",
+            "2026-11-30",
+            paris,
+        );
         assert_eq!(out.len(), 3);
     }
 
@@ -1086,9 +1104,20 @@ mod tests {
         let events = parse_calendar(&text).unwrap();
         let tz = chrono_tz::Europe::Paris;
         let mut warnings = Vec::new();
-        let mut out = expand(&events, "smoke", tz, &window("2026-11-01", "2027-12-31", tz), &mut warnings);
+        let mut out = expand(
+            &events,
+            "smoke",
+            tz,
+            &window("2026-11-01", "2027-12-31", tz),
+            &mut warnings,
+        );
         out.sort_by_key(|occurrence| sort_key(&occurrence.start, tz));
-        println!("{} événements lus, {} occurrences, {} avertissements", events.len(), out.len(), warnings.len());
+        println!(
+            "{} événements lus, {} occurrences, {} avertissements",
+            events.len(),
+            out.len(),
+            warnings.len()
+        );
         for occurrence in out.iter().take(6) {
             println!("  {:?} -> {}", occurrence.start, occurrence.title);
         }

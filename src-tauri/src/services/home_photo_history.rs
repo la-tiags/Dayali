@@ -111,7 +111,9 @@ pub fn record(root: &Path, machine_id: &str, id: &str, date: &str) -> Result<(),
     let mut attempt = 0;
     loop {
         match try_record(root, machine_id, id, date) {
-            Err(error) if error.code == ErrorCode::PreconditionFailed && attempt < 2 => attempt += 1,
+            Err(error) if error.code == ErrorCode::PreconditionFailed && attempt < 2 => {
+                attempt += 1
+            }
             other => return other,
         }
     }
@@ -119,10 +121,16 @@ pub fn record(root: &Path, machine_id: &str, id: &str, date: &str) -> Result<(),
 
 fn try_record(root: &Path, machine_id: &str, id: &str, date: &str) -> Result<(), DayaliError> {
     if !valid_photo_id(id) {
-        return Err(DayaliError::schema_invalid("/id", "identifiant de photo invalide"));
+        return Err(DayaliError::schema_invalid(
+            "/id",
+            "identifiant de photo invalide",
+        ));
     }
     if !valid_date(date) {
-        return Err(DayaliError::schema_invalid("/logicalDate", "date logique attendue : AAAA-MM-JJ"));
+        return Err(DayaliError::schema_invalid(
+            "/logicalDate",
+            "date logique attendue : AAAA-MM-JJ",
+        ));
     }
     let rel = rel_path(machine_id)?;
 
@@ -160,7 +168,10 @@ fn try_record(root: &Path, machine_id: &str, id: &str, date: &str) -> Result<(),
     }
 
     let bytes = serde_json::to_vec_pretty(&file).map_err(|_| {
-        DayaliError::new(ErrorCode::Internal, "sérialisation de l'historique des photos impossible")
+        DayaliError::new(
+            ErrorCode::Internal,
+            "sérialisation de l'historique des photos impossible",
+        )
     })?;
     atomic::write_vault_bytes(root, &rel, &bytes, Some(&precondition), true).map(|_| ())
 }
@@ -193,7 +204,8 @@ mod tests {
         record(&root, MACHINE_A, "photo-1", "2026-11-22").unwrap();
 
         assert_eq!(seen_ids(&root), vec!["photo-1", "photo-2"]);
-        let text = std::fs::read_to_string(root.join(format!("home-photos/{MACHINE_A}.json"))).unwrap();
+        let text =
+            std::fs::read_to_string(root.join(format!("home-photos/{MACHINE_A}.json"))).unwrap();
         assert_eq!(text.matches("photo-1").count(), 1);
         assert!(!text.contains("http"), "jamais d'URL dans le vault");
     }

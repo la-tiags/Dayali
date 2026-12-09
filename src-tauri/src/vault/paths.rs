@@ -103,7 +103,10 @@ fn is_reserved_windows_name(segment: &str) -> bool {
     if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return true;
     }
-    if let Some(rest) = upper.strip_prefix("COM").or_else(|| upper.strip_prefix("LPT")) {
+    if let Some(rest) = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+    {
         return rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9');
     }
     false
@@ -111,9 +114,8 @@ fn is_reserved_windows_name(segment: &str) -> bool {
 
 /// Racine canonique du vault (résout les symlinks de la racine elle-même).
 pub fn canonical_root(root: &Path) -> Result<PathBuf, DayaliError> {
-    let canonical = std::fs::canonicalize(root).map_err(|error| {
-        DayaliError::from_io(&error, "vault introuvable ou inaccessible")
-    })?;
+    let canonical = std::fs::canonicalize(root)
+        .map_err(|error| DayaliError::from_io(&error, "vault introuvable ou inaccessible"))?;
     if !canonical.is_dir() {
         return Err(DayaliError::path_escape(
             "le chemin du vault n'est pas un dossier",
@@ -192,7 +194,9 @@ pub fn resolve_write(
                 } else if create_parents {
                     match std::fs::create_dir(&candidate) {
                         Ok(()) => current = candidate,
-                        Err(create_error) if create_error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        Err(create_error)
+                            if create_error.kind() == std::io::ErrorKind::AlreadyExists =>
+                        {
                             current = candidate;
                         }
                         Err(create_error) => {
@@ -216,7 +220,10 @@ pub fn resolve_write(
     }
 
     // Le parent existe forcément maintenant : canonicalise-le pour la vérification finale.
-    let parent = current.parent().map(Path::to_path_buf).unwrap_or_else(|| root_canonical.clone());
+    let parent = current
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root_canonical.clone());
     let parent_canonical = std::fs::canonicalize(&parent)
         .map_err(|error| DayaliError::from_io(&error, "dossier parent inaccessible"))?;
     if !is_inside(&root_canonical, &parent_canonical) {
@@ -269,13 +276,19 @@ mod tests {
 
     #[test]
     fn accepts_relative_paths_and_normalizes_nfc() {
-        assert_eq!(validate_rel_path(".dayali/config.json").unwrap(), ".dayali/config.json");
+        assert_eq!(
+            validate_rel_path(".dayali/config.json").unwrap(),
+            ".dayali/config.json"
+        );
         assert_eq!(
             validate_rel_path("journal/2026-10-26--2e3f4a5b.md").unwrap(),
             "journal/2026-10-26--2e3f4a5b.md"
         );
         // Nom décomposé (NFD) → composé (NFC).
-        assert_eq!(validate_rel_path("projets/e\u{301}te\u{301}.md").unwrap(), "projets/été.md");
+        assert_eq!(
+            validate_rel_path("projets/e\u{301}te\u{301}.md").unwrap(),
+            "projets/été.md"
+        );
     }
 
     #[test]
@@ -326,7 +339,9 @@ mod tests {
         let (_dir, root) = temp_root();
         let resolved = resolve_write(&root, ".dayali/machines/id.json", true).unwrap();
         assert_eq!(resolved.rel_path, ".dayali/machines/id.json");
-        assert!(resolved.absolute.starts_with(std::fs::canonicalize(&root).unwrap()));
+        assert!(resolved
+            .absolute
+            .starts_with(std::fs::canonicalize(&root).unwrap()));
         assert!(root.join(".dayali/machines").is_dir());
     }
 
@@ -369,7 +384,10 @@ mod tests {
 
     #[test]
     fn absolute_display_is_normalized() {
-        assert_eq!(normalize_absolute_display(Path::new("/tmp/vault/")), "/tmp/vault");
+        assert_eq!(
+            normalize_absolute_display(Path::new("/tmp/vault/")),
+            "/tmp/vault"
+        );
         assert_eq!(normalize_absolute_display(Path::new("/")), "/");
     }
 }

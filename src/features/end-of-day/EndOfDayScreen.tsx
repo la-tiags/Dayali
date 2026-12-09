@@ -9,11 +9,6 @@ import { addDays } from "../../lib/agenda";
 import { clearEndOfDayDraft } from "../../lib/contracts/end-of-day-draft";
 import type { LocalDate } from "../../lib/contracts/types";
 import { DEFAULT_DAY_START_HOUR, dayOfYear, formatLocalDate, logicalDay } from "../../lib/day";
-import {
-  clearEndOfDayStatus,
-  markEndOfDayCompleted,
-  readEndOfDayStatus,
-} from "../../lib/endOfDayStatus";
 import { readCachedHomePhoto } from "../../lib/home-photos";
 import { formatClock, formatLocalDateLong, resolveTimeZone, systemTimeZone } from "../../lib/time";
 import { useClock } from "../../lib/useClock";
@@ -95,6 +90,8 @@ export function EndOfDayScreen({
   const conflictCopy = useAppStore((state) => state.configConflictCopy);
   const reloadConfig = useAppStore((state) => state.reloadConfig);
   const dismissError = useAppStore((state) => state.dismissError);
+  const endDay = useAppStore((state) => state.endDay);
+  const reopenDay = useAppStore((state) => state.reopenDay);
 
   const effectiveNow = injectedNow ?? now;
   const resolvedZone = resolveTimeZone(injectedTimeZone ?? systemTimeZone());
@@ -128,9 +125,10 @@ export function EndOfDayScreen({
   });
 
   const [step, setStep] = useState<number>(0);
-  // La fin de journée de ce jour a déjà été faite sur cette machine : on l'affiche « terminée ».
-  const [completedAt, setCompletedAt] = useState<string | null>(
-    () => readEndOfDayStatus(vaultRoot, logicalDate)?.completedAt ?? null,
+  // La fin de journée de ce jour a déjà été faite sur cette machine (fichier machine du vault) :
+  // on l'affiche « terminée ». Elle ne vaut que pour la journée de l'écran, figée à l'ouverture.
+  const [completedAt, setCompletedAt] = useState<string | null>(() =>
+    dayState?.ended && dayState.logicalDay === logicalDate ? dayState.lastDayEndedAt : null,
   );
   const [isFinished, setIsFinished] = useState(completedAt !== null);
   const [finishing, setFinishing] = useState(false);
@@ -179,7 +177,7 @@ export function EndOfDayScreen({
   const handleFinish = () => {
     if (finishing) return;
     setFinishing(true);
-    markEndOfDayCompleted(vaultRoot, logicalDate, effectiveNow);
+    void endDay(logicalDate, effectiveNow);
     clearEndOfDayDraft(vaultRoot, logicalDate);
     setCompletedAt(effectiveNow.toISOString());
     if (prefersReducedMotion()) {
@@ -197,7 +195,7 @@ export function EndOfDayScreen({
 
   /** Reprend la soirée là où elle a été close (ajouter une tâche oubliée, changer d'avis…). */
   const handleReopen = () => {
-    clearEndOfDayStatus(vaultRoot, logicalDate);
+    void reopenDay(logicalDate, effectiveNow);
     setCompletedAt(null);
     setIsFinished(false);
     setStep(0);

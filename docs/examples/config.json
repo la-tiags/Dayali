@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "dayStartHour": 4,
   "openDashboardOnLaunch": false,
   "locale": "fr-FR",
@@ -106,7 +106,7 @@
     "theme": "auto",
     "accentColor": "#c2703d",
     "homeImage": {
-      "mode": "bundled",
+      "mode": "unsplash",
       "unsplashQuery": null,
       "showCredit": true,
       "dim": 0.35

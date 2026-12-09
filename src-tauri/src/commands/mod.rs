@@ -29,9 +29,7 @@ pub(crate) fn vault_ids(state: &AppState) -> Result<(PathBuf, String), DayaliErr
 }
 
 /// Contexte nécessaire à la journée logique : config courante + fuseau machine.
-pub(crate) fn vault_context(
-    state: &AppState,
-) -> Result<(PathBuf, String, u32, Tz), DayaliError> {
+pub(crate) fn vault_context(state: &AppState) -> Result<(PathBuf, String, u32, Tz), DayaliError> {
     let (root, machine_id) = vault_ids(state)?;
     let (config, _) = svc_config::read(&root)?;
     Ok((root, machine_id, config.day_start_hour, time_zone(state)))

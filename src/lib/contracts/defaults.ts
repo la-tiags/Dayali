@@ -8,7 +8,7 @@ import type { Config } from "./types";
  * servent qu'à faire tourner l'app hors Tauri.
  */
 export const MOCK_DEFAULT_CONFIG: Config = {
-  schemaVersion: 1,
+  schemaVersion: 3,
   dayStartHour: 4,
   openDashboardOnLaunch: false,
   locale: "fr-FR",
@@ -76,6 +76,6 @@ export const MOCK_DEFAULT_CONFIG: Config = {
     theme: "auto",
     accentColor: "#e08a52",
     greeting: { variants: true },
-    homeImage: { mode: "bundled", showCredit: true, dim: 0.35 },
+    homeImage: { mode: "unsplash", showCredit: true, dim: 0.35 },
   },
 };

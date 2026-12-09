@@ -4,11 +4,11 @@
 //! Aucun flux externe, aucune RRULE, aucun VTIMEZONE.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use std::str::FromStr;
 use icalendar::{
-    Calendar, Component, DatePerhapsTime, Event, EventLike, EventStatus as IcsEventStatus, Property,
-    ValueType,
+    Calendar, Component, DatePerhapsTime, Event, EventLike, EventStatus as IcsEventStatus,
+    Property, ValueType,
 };
+use std::str::FromStr;
 
 use crate::error::DayaliError;
 use crate::models::calendar::{EventStatus, EventTimePoint, LocalCalendarEvent};
@@ -123,7 +123,11 @@ pub fn to_ics(event: &LocalCalendarEvent) -> Result<String, DayaliError> {
 }
 
 /// Convertit un texte iCalendar en événement local.
-pub fn from_ics(text: &str, file_id: &str, fallback_tz: &str) -> Result<LocalCalendarEvent, DayaliError> {
+pub fn from_ics(
+    text: &str,
+    file_id: &str,
+    fallback_tz: &str,
+) -> Result<LocalCalendarEvent, DayaliError> {
     let calendar = Calendar::from_str(text).map_err(|error| {
         DayaliError::schema_invalid("/calendar", format!("ICS illisible : {error}"))
     })?;
@@ -214,7 +218,9 @@ pub fn from_ics(text: &str, file_id: &str, fallback_tz: &str) -> Result<LocalCal
     let created_at = created_dt.map(to_iso).unwrap_or_else(|| neutral.clone());
     let updated_at = last_modified_dt.map(to_iso).unwrap_or(neutral);
 
-    let project_id = event.property_value("X-DAYALI-PROJECT").map(|s| s.to_string());
+    let project_id = event
+        .property_value("X-DAYALI-PROJECT")
+        .map(|s| s.to_string());
 
     let mut model = LocalCalendarEvent::new(
         file_id,
@@ -241,7 +247,10 @@ fn parse_dt_property(prop: &Property) -> Result<DateTime<Utc>, DayaliError> {
         .ok_or_else(|| DayaliError::schema_invalid("/calendar", "date-time invalide"))?;
     match dpt {
         DatePerhapsTime::DateTime(icalendar::CalendarDateTime::Utc(dt)) => Ok(dt),
-        DatePerhapsTime::DateTime(icalendar::CalendarDateTime::WithTimezone { date_time, tzid }) => {
+        DatePerhapsTime::DateTime(icalendar::CalendarDateTime::WithTimezone {
+            date_time,
+            tzid,
+        }) => {
             let tz = crate::services::day::parse_time_zone(&tzid)
                 .ok_or_else(|| DayaliError::schema_invalid("/calendar", "fuseau iCal inconnu"))?;
             let local = date_time
@@ -343,13 +352,19 @@ mod tests {
     fn uid_mismatch_is_rejected() {
         let event = sample_event(false);
         let ics = to_ics(&event).unwrap();
-        let error = from_ics(&ics, "00000000-0000-0000-0000-000000000000", "Europe/Paris").unwrap_err();
+        let error =
+            from_ics(&ics, "00000000-0000-0000-0000-000000000000", "Europe/Paris").unwrap_err();
         assert_eq!(error.code, crate::error::ErrorCode::SchemaInvalid);
     }
 
     #[test]
     fn corrupt_file_is_rejected() {
-        let error = from_ics("not an ics file", "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d", "Europe/Paris").unwrap_err();
+        let error = from_ics(
+            "not an ics file",
+            "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d",
+            "Europe/Paris",
+        )
+        .unwrap_err();
         assert_eq!(error.code, crate::error::ErrorCode::SchemaInvalid);
     }
 
@@ -358,7 +373,12 @@ mod tests {
         let event = sample_event(false);
         let mut ics = to_ics(&event).unwrap();
         ics = ics.replace("X-DAYALI-TZID:Europe/Paris\r\n", "");
-        let back = from_ics(&ics, "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d", "America/New_York").unwrap();
+        let back = from_ics(
+            &ics,
+            "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c5d",
+            "America/New_York",
+        )
+        .unwrap();
         match back.start {
             EventTimePoint::DateTime { time_zone, .. } => assert_eq!(time_zone, "America/New_York"),
             _ => panic!("expected datetime"),

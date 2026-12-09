@@ -13,7 +13,7 @@ use crate::models::common::{is_project_id, is_sha256_hex, is_time_zone_name, is_
 /// Version du format de `config.json`. Toute évolution incompatible s'accompagne
 /// d'une migration dans `services/migrations.rs` ; un vault plus récent que
 /// l'application est refusé explicitement, jamais réécrit.
-pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+pub const CONFIG_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -392,7 +392,7 @@ impl Default for Config {
                 theme: Theme::Auto,
                 accent_color: "#c2703d".to_string(),
                 home_image: HomeImage {
-                    mode: HomeImageMode::Bundled,
+                    mode: HomeImageMode::Unsplash,
                     unsplash_query: None,
                     show_credit: true,
                     dim: 0.35,
@@ -445,10 +445,16 @@ impl Config {
             ));
         }
         if self.day_start_hour > 23 {
-            return Err(DayaliError::schema_invalid("/dayStartHour", "dayStartHour hors 0–23"));
+            return Err(DayaliError::schema_invalid(
+                "/dayStartHour",
+                "dayStartHour hors 0–23",
+            ));
         }
         if !is_locale(&self.locale) {
-            return Err(DayaliError::schema_invalid("/locale", "locale attendue : fr-FR, en-US…"));
+            return Err(DayaliError::schema_invalid(
+                "/locale",
+                "locale attendue : fr-FR, en-US…",
+            ));
         }
         if !matches!(self.week_starts_on, 0 | 1 | 6) {
             return Err(DayaliError::schema_invalid(
@@ -487,7 +493,10 @@ impl Config {
         }
 
         if self.limits.warn_vault_bytes < 0 || self.limits.min_free_bytes < 0 {
-            return Err(DayaliError::schema_invalid("/limits", "les seuils sont positifs ou nuls"));
+            return Err(DayaliError::schema_invalid(
+                "/limits",
+                "les seuils sont positifs ou nuls",
+            ));
         }
         if let Some(large) = self.limits.large_file_warn_bytes {
             if large < 0 {
@@ -650,8 +659,14 @@ impl Config {
     }
 
     fn validate_versioning(&self) -> Result<(), DayaliError> {
-        validate_retention(&self.versioning.text.retention, "/versioning/text/retention")?;
-        validate_retention(&self.versioning.binaries.retention, "/versioning/binaries/retention")?;
+        validate_retention(
+            &self.versioning.text.retention,
+            "/versioning/text/retention",
+        )?;
+        validate_retention(
+            &self.versioning.binaries.retention,
+            "/versioning/binaries/retention",
+        )?;
         if let Some(max_bytes) = self.versioning.binaries.max_file_bytes {
             if max_bytes < 0 {
                 return Err(DayaliError::schema_invalid(
@@ -724,7 +739,10 @@ impl Config {
                 ));
             }
         }
-        let provider_must_be_none = matches!(self.quotes.mode, QuotesMode::BundledOnly | QuotesMode::CustomOnly);
+        let provider_must_be_none = matches!(
+            self.quotes.mode,
+            QuotesMode::BundledOnly | QuotesMode::CustomOnly
+        );
         if provider_must_be_none && !matches!(self.quotes.api.provider, QuotesProvider::None) {
             return Err(DayaliError::schema_invalid(
                 "/quotes/api/provider",
@@ -756,10 +774,7 @@ fn validate_retention(retention: &Retention, path: &str) -> Result<(), DayaliErr
                 ));
             };
             if !(1..=1000).contains(&max_versions) {
-                return Err(DayaliError::schema_invalid(
-                    path,
-                    "maxVersions hors 1–1000",
-                ));
+                return Err(DayaliError::schema_invalid(path, "maxVersions hors 1–1000"));
             }
         }
         RetentionMode::Days => {
@@ -770,10 +785,7 @@ fn validate_retention(retention: &Retention, path: &str) -> Result<(), DayaliErr
                 ));
             };
             if !(1..=3650).contains(&max_age_days) {
-                return Err(DayaliError::schema_invalid(
-                    path,
-                    "maxAgeDays hors 1–3650",
-                ));
+                return Err(DayaliError::schema_invalid(path, "maxAgeDays hors 1–3650"));
             }
         }
         RetentionMode::Forever => {}
@@ -835,12 +847,20 @@ mod filters {
 
 fn validate_filter(module: Module, filter: &Value, path: &str) -> Result<(), DayaliError> {
     if !filter.is_object() {
-        return Err(DayaliError::schema_invalid(path, "filter doit être un objet"));
+        return Err(DayaliError::schema_invalid(
+            path,
+            "filter doit être un objet",
+        ));
     }
     match module {
         Module::Reminders => {
-            let parsed: filters::RemindersFilter = serde_json::from_value(filter.clone())
-                .map_err(|error| DayaliError::schema_invalid(path, format!("filter reminders invalide : {error}")))?;
+            let parsed: filters::RemindersFilter =
+                serde_json::from_value(filter.clone()).map_err(|error| {
+                    DayaliError::schema_invalid(
+                        path,
+                        format!("filter reminders invalide : {error}"),
+                    )
+                })?;
             if let Some(list_ids) = &parsed.list_ids {
                 if list_ids.len() > 50 {
                     return Err(DayaliError::schema_invalid(path, "listIds : 50 maximum"));
@@ -853,7 +873,10 @@ fn validate_filter(module: Module, filter: &Value, path: &str) -> Result<(), Day
             }
             if let Some(statuses) = &parsed.statuses {
                 if statuses.len() > 3 {
-                    return Err(DayaliError::schema_invalid(path, "statuses : 3 valeurs maximum"));
+                    return Err(DayaliError::schema_invalid(
+                        path,
+                        "statuses : 3 valeurs maximum",
+                    ));
                 }
                 for status in statuses {
                     if !matches!(status.as_str(), "open" | "done" | "cancelled") {
@@ -866,14 +889,19 @@ fn validate_filter(module: Module, filter: &Value, path: &str) -> Result<(), Day
             }
             if let Some(days) = parsed.due_within_days {
                 if !(0..=365).contains(&days) {
-                    return Err(DayaliError::schema_invalid(path, "dueWithinDays hors 0–365"));
+                    return Err(DayaliError::schema_invalid(
+                        path,
+                        "dueWithinDays hors 0–365",
+                    ));
                 }
             }
             validate_project_ids(parsed.project_ids.as_deref(), path)?;
         }
         Module::Agenda => {
-            let parsed: filters::AgendaFilter = serde_json::from_value(filter.clone())
-                .map_err(|error| DayaliError::schema_invalid(path, format!("filter agenda invalide : {error}")))?;
+            let parsed: filters::AgendaFilter =
+                serde_json::from_value(filter.clone()).map_err(|error| {
+                    DayaliError::schema_invalid(path, format!("filter agenda invalide : {error}"))
+                })?;
             if let Some(days) = parsed.range_days {
                 if !(1..=62).contains(&days) {
                     return Err(DayaliError::schema_invalid(path, "rangeDays hors 1–62"));
@@ -882,8 +910,10 @@ fn validate_filter(module: Module, filter: &Value, path: &str) -> Result<(), Day
             validate_project_ids(parsed.project_ids.as_deref(), path)?;
         }
         Module::Journal => {
-            let parsed: filters::JournalFilter = serde_json::from_value(filter.clone())
-                .map_err(|error| DayaliError::schema_invalid(path, format!("filter journal invalide : {error}")))?;
+            let parsed: filters::JournalFilter =
+                serde_json::from_value(filter.clone()).map_err(|error| {
+                    DayaliError::schema_invalid(path, format!("filter journal invalide : {error}"))
+                })?;
             if let Some(days) = parsed.range_days {
                 if !(1..=365).contains(&days) {
                     return Err(DayaliError::schema_invalid(path, "rangeDays hors 1–365"));
@@ -902,11 +932,16 @@ fn validate_filter(module: Module, filter: &Value, path: &str) -> Result<(), Day
             }
         }
         Module::Projects => {
-            let parsed: filters::ProjectsFilter = serde_json::from_value(filter.clone())
-                .map_err(|error| DayaliError::schema_invalid(path, format!("filter projects invalide : {error}")))?;
+            let parsed: filters::ProjectsFilter =
+                serde_json::from_value(filter.clone()).map_err(|error| {
+                    DayaliError::schema_invalid(path, format!("filter projects invalide : {error}"))
+                })?;
             if let Some(statuses) = &parsed.statuses {
                 if statuses.len() > 4 {
-                    return Err(DayaliError::schema_invalid(path, "statuses : 4 valeurs maximum"));
+                    return Err(DayaliError::schema_invalid(
+                        path,
+                        "statuses : 4 valeurs maximum",
+                    ));
                 }
                 for status in statuses {
                     if !matches!(status.as_str(), "active" | "paused" | "done" | "archived") {

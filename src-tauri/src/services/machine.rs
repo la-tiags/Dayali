@@ -10,9 +10,9 @@
 //! Toutes les écritures passent par [`crate::vault::atomic`] et une précondition
 //! explicite. Aucun fichier existant n'est remplacé sans hash attendu.
 
-use std::path::Path;
 #[cfg(test)]
 use std::cell::RefCell;
+use std::path::Path;
 #[cfg(test)]
 use std::thread_local;
 
@@ -196,10 +196,48 @@ pub fn read_vault_machine(
     let resolved = paths::resolve_read(root, &rel)?;
     let bytes = vault_fs::read_bytes_limited(&resolved.absolute, MAX_MACHINE_BYTES)?;
     let text = vault_fs::decode_utf8(&bytes, &rel)?;
-    let machine: MachineFile = services::parse_json(&text, &rel)?;
+    // La version est lue avant la désérialisation : un fichier plus récent est refusé avec un
+    // message clair, un fichier plus ancien est migré en mémoire. L'écriture du fichier migré
+    // (avec sauvegarde de l'original) se fait à l'ouverture du vault, jamais dans une lecture.
+    let mut value: Value = services::parse_json(&text, &rel)?;
+    services::migrations::migrate_machine(&mut value)?;
+    let machine: MachineFile = services::parse_json_value(value, &rel)?;
     machine.validate(machine_id)?;
     let file_ref = vault_ref(&resolved, &bytes)?;
     Ok((machine, file_ref))
+}
+
+/// Migre le fichier machine du vault vers le schéma courant s'il est plus ancien : sauvegarde
+/// de l'original (`.dayali/machine.backup-v<n>-<machineId>-<horodatage>.json`), puis écriture
+/// atomique conditionnée au hash lu. Sans effet si le fichier est à jour.
+fn migrate_vault_machine_file(root: &Path, machine_id: &str) -> Result<(), DayaliError> {
+    let rel = machine_rel_path(machine_id)?;
+    let resolved = paths::resolve_read(root, &rel)?;
+    let bytes = vault_fs::read_bytes_limited(&resolved.absolute, MAX_MACHINE_BYTES)?;
+    let text = vault_fs::decode_utf8(&bytes, &rel)?;
+    let mut value: Value = services::parse_json(&text, &rel)?;
+    let Some(report) = services::migrations::migrate_machine(&mut value)? else {
+        return Ok(());
+    };
+    let next: MachineFile = services::parse_json_value(value, &rel)?;
+    next.validate(machine_id)?;
+    let migrated = next.to_json_bytes()?;
+
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+    let backup = format!(
+        ".dayali/machine.backup-v{}-{machine_id}-{stamp}.json",
+        report.from
+    );
+    atomic::write_vault_bytes(
+        root,
+        &backup,
+        &bytes,
+        Some(&Precondition::must_not_exist()),
+        false,
+    )?;
+    let expected = Precondition::hash(hash::sha256_bytes(&bytes));
+    atomic::write_vault_bytes(root, &rel, &migrated, Some(&expected), false)?;
+    Ok(())
 }
 
 /// Crée le fichier machine du vault avec `mustNotExist`.
@@ -236,6 +274,13 @@ pub fn load_or_create_vault_machine(
     at: DateTime<Utc>,
     vault_root: &str,
 ) -> Result<(MachineFile, String), DayaliError> {
+    // Un fichier d'un schéma plus ancien est migré (avec sauvegarde) avant tout le reste ;
+    // un fichier absent sera créé plus bas.
+    match migrate_vault_machine_file(root, machine_id) {
+        Ok(()) => {}
+        Err(error) if error.code == ErrorCode::NotFound => {}
+        Err(error) => return Err(error),
+    }
     match read_vault_machine(root, machine_id) {
         Ok((_machine, _file_ref)) => {
             let (machine, hash) = reconcile_pending(root, machine_id, at)?;
@@ -403,9 +448,11 @@ fn day_state_from(
     let (candidates, warnings) = carry_over_candidates(root, local, &logical_day)?;
     Ok(DayState {
         started: local.last_day_start_date.as_deref() == Some(logical_day.as_str()),
+        ended: local.last_day_end_date.as_deref() == Some(logical_day.as_str()),
         logical_day,
         day_start_hour,
         last_day_started_at: local.last_day_started_at.clone(),
+        last_day_ended_at: local.last_day_ended_at.clone(),
         late_night_shown_for: local.late_night_shown_for.clone(),
         carry_over_candidates: candidates,
         carry_over_warnings: warnings,
@@ -641,11 +688,94 @@ pub fn mark_late_night_shown(
     Ok(state)
 }
 
+/// Écrit le fichier machine modifié, conditionné au hash lu (même procédé que `day_start`).
+fn write_machine_update(
+    root: &Path,
+    machine_id: &str,
+    next: &MachineFile,
+    expected_hash: String,
+) -> Result<(), DayaliError> {
+    next.validate(machine_id)?;
+    let rel = machine_rel_path(machine_id)?;
+    let bytes = next.to_json_bytes()?;
+    atomic::write_vault_bytes(
+        root,
+        &rel,
+        &bytes,
+        Some(&Precondition::hash(expected_hash)),
+        false,
+    )?;
+    Ok(())
+}
+
+/// Marque la fin de journée (bilan du soir) de `logical_day` comme faite sur cette machine.
+///
+/// `logical_day` est passé explicitement : le bilan d'hier peut se terminer après le passage de
+/// `dayStartHour`, auquel cas l'instant `at` appartient déjà à la journée suivante. Idempotent
+/// par journée logique : aucune réécriture si elle est déjà marquée.
+pub fn day_end(
+    root: &Path,
+    machine_id: &str,
+    day_start_hour: u32,
+    time_zone: Tz,
+    logical_day: &str,
+    at: DateTime<Utc>,
+) -> Result<DayState, DayaliError> {
+    if !is_local_date(logical_day) {
+        return Err(DayaliError::schema_invalid(
+            "/logicalDay",
+            "date civile locale YYYY-MM-DD attendue",
+        ));
+    }
+    let (machine, file_ref) = read_vault_machine(root, machine_id)?;
+    let mut next = machine;
+    // Lecture des restes avant toute écriture, comme `day_start`.
+    let mut state = day_state_from(root, &next.local_state, day_start_hour, time_zone, at)?;
+    if next.local_state.last_day_end_date.as_deref() != Some(logical_day) {
+        next.local_state.last_day_end_date = Some(logical_day.to_string());
+        next.local_state.last_day_ended_at = Some(to_iso(at));
+        write_machine_update(root, machine_id, &next, file_ref.hash)?;
+        state.ended =
+            next.local_state.last_day_end_date.as_deref() == Some(state.logical_day.as_str());
+        state.last_day_ended_at = next.local_state.last_day_ended_at.clone();
+    }
+    Ok(state)
+}
+
+/// Rouvre la fin de journée de `logical_day` (efface son marqueur). Sans effet si cette
+/// journée n'était pas marquée comme terminée.
+pub fn day_reopen(
+    root: &Path,
+    machine_id: &str,
+    day_start_hour: u32,
+    time_zone: Tz,
+    logical_day: &str,
+    at: DateTime<Utc>,
+) -> Result<DayState, DayaliError> {
+    if !is_local_date(logical_day) {
+        return Err(DayaliError::schema_invalid(
+            "/logicalDay",
+            "date civile locale YYYY-MM-DD attendue",
+        ));
+    }
+    let (machine, file_ref) = read_vault_machine(root, machine_id)?;
+    let mut next = machine;
+    let mut state = day_state_from(root, &next.local_state, day_start_hour, time_zone, at)?;
+    if next.local_state.last_day_end_date.as_deref() == Some(logical_day) {
+        next.local_state.last_day_end_date = None;
+        next.local_state.last_day_ended_at = None;
+        write_machine_update(root, machine_id, &next, file_ref.hash)?;
+        state.ended = false;
+        state.last_day_ended_at = None;
+    }
+    Ok(state)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::common::{parse_iso, to_iso, SCHEMA_VERSION};
-    use crate::models::machine::{Arch, Platform};
+    use crate::models::machine::{Arch, Platform, MACHINE_SCHEMA_VERSION};
     use crate::models::reminders::{Reminder, ReminderStatus};
 
     const MACHINE_ID: &str = "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b";
@@ -736,6 +866,207 @@ mod tests {
         .unwrap();
         assert_eq!(loaded, created);
         assert_eq!(std::fs::read(&existing_path).unwrap(), before);
+    }
+
+    #[test]
+    fn day_end_is_idempotent_per_logical_day_and_can_be_reopened() {
+        let (_dir, root) = vault();
+        load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T08:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+        let evening = at("2026-10-27T20:30:00.000Z");
+
+        let before = day_state(&root, MACHINE_ID, 4, Tz::UTC, evening).unwrap();
+        assert!(!before.ended);
+        assert_eq!(before.last_day_ended_at, None);
+
+        let ended = day_end(&root, MACHINE_ID, 4, Tz::UTC, "2026-10-27", evening).unwrap();
+        assert!(ended.ended);
+        assert_eq!(
+            ended.last_day_ended_at.as_deref(),
+            Some("2026-10-27T20:30:00.000Z")
+        );
+
+        // Idempotent : une seconde fin la même journée n'écrit rien.
+        let file = root.join(machine_rel_path(MACHINE_ID).unwrap());
+        let written = std::fs::read(&file).unwrap();
+        let again = day_end(
+            &root,
+            MACHINE_ID,
+            4,
+            Tz::UTC,
+            "2026-10-27",
+            at("2026-10-27T21:00:00.000Z"),
+        )
+        .unwrap();
+        assert!(again.ended);
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+
+        // Le lendemain matin, c'est une autre journée logique : pas encore terminée.
+        let next_day = day_state(
+            &root,
+            MACHINE_ID,
+            4,
+            Tz::UTC,
+            at("2026-10-28T05:00:00.000Z"),
+        )
+        .unwrap();
+        assert!(!next_day.ended);
+
+        let reopened = day_reopen(&root, MACHINE_ID, 4, Tz::UTC, "2026-10-27", evening).unwrap();
+        assert!(!reopened.ended);
+        assert_eq!(reopened.last_day_ended_at, None);
+        let state = day_state(&root, MACHINE_ID, 4, Tz::UTC, evening).unwrap();
+        assert!(!state.ended);
+    }
+
+    #[test]
+    fn day_end_recorded_after_the_day_start_hour_still_belongs_to_the_evening_before() {
+        let (_dir, root) = vault();
+        load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T08:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+
+        // Bilan de la soirée du 27, terminé à 4 h 30 : l'instant est déjà dans la journée du 28.
+        let late = at("2026-10-28T04:30:00.000Z");
+        let state = day_end(&root, MACHINE_ID, 4, Tz::UTC, "2026-10-27", late).unwrap();
+        assert_eq!(state.logical_day, "2026-10-28");
+        assert!(!state.ended, "la journée du 28 n'est pas terminée");
+
+        let evening = day_state(
+            &root,
+            MACHINE_ID,
+            4,
+            Tz::UTC,
+            at("2026-10-27T22:00:00.000Z"),
+        )
+        .unwrap();
+        assert!(evening.ended, "la soirée du 27, elle, est bien terminée");
+    }
+
+    #[test]
+    fn day_end_rejects_a_malformed_logical_day_without_writing() {
+        let (_dir, root) = vault();
+        load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T08:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+        let file = root.join(machine_rel_path(MACHINE_ID).unwrap());
+        let before = std::fs::read(&file).unwrap();
+        let error = day_end(
+            &root,
+            MACHINE_ID,
+            4,
+            Tz::UTC,
+            "hier soir",
+            at("2026-10-27T20:30:00.000Z"),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn opening_a_v1_machine_file_migrates_it_and_keeps_a_backup() {
+        let (_dir, root) = vault();
+        create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T08:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+        // Réécrit le fichier dans son format v1 (sans les champs de fin de journée).
+        let path = root.join(machine_rel_path(MACHINE_ID).unwrap());
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["schemaVersion"] = serde_json::json!(1);
+        let local = value["localState"].as_object_mut().unwrap();
+        local.remove("lastDayEndDate");
+        local.remove("lastDayEndedAt");
+        local.insert("lastDayStartDate".into(), serde_json::json!("2026-10-26"));
+        let v1_bytes = serde_json::to_vec_pretty(&value).unwrap();
+        std::fs::write(&path, &v1_bytes).unwrap();
+
+        // Une simple lecture migre en mémoire et n'écrit rien.
+        let (read, _) = read_vault_machine(&root, MACHINE_ID).unwrap();
+        assert_eq!(read.schema_version, MACHINE_SCHEMA_VERSION);
+        assert_eq!(read.local_state.last_day_end_date, None);
+        assert_eq!(std::fs::read(&path).unwrap(), v1_bytes);
+
+        // L'ouverture sauvegarde l'original puis écrit le fichier migré.
+        let (loaded, _) = load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T09:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+        assert_eq!(loaded.schema_version, MACHINE_SCHEMA_VERSION);
+        assert_eq!(
+            loaded.local_state.last_day_start_date.as_deref(),
+            Some("2026-10-26")
+        );
+        let migrated: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(migrated["schemaVersion"], MACHINE_SCHEMA_VERSION);
+        let backups: Vec<_> = std::fs::read_dir(root.join(".dayali"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("machine.backup-v1-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), v1_bytes);
+    }
+
+    #[test]
+    fn a_newer_machine_file_is_refused_without_any_write() {
+        let (_dir, root) = vault();
+        create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T08:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap();
+        let path = root.join(machine_rel_path(MACHINE_ID).unwrap());
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["schemaVersion"] = serde_json::json!(MACHINE_SCHEMA_VERSION + 1);
+        value["localState"]["champDeLAvenir"] = serde_json::json!(true);
+        let future_bytes = serde_json::to_vec_pretty(&value).unwrap();
+        std::fs::write(&path, &future_bytes).unwrap();
+
+        let error = load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-27T09:00:00.000Z"),
+            "/tmp/vault",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+        assert!(error.to_string().contains("plus récente"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), future_bytes);
     }
 
     #[test]
@@ -1065,71 +1396,214 @@ mod tests {
     fn pending_injection_after_pending_write_is_reconciled_after_restart_without_duplicate() {
         let (_dir, root) = vault();
         let setup_at = at("2026-10-27T08:00:00.000Z");
-        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault").unwrap();
-        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()[0].id.clone();
+        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault")
+            .unwrap();
+        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()
+            [0]
+        .id
+        .clone();
         const ID: &str = "0199a1b2-0000-7000-8000-000000000401";
-        save_dated_reminder(&root, &list_id, ID, "Injection pending", Some("2026-10-27"), ReminderStatus::Open, setup_at);
-        let expected = crate::services::reminders::get_file_ref(&root, ID).unwrap().hash;
+        save_dated_reminder(
+            &root,
+            &list_id,
+            ID,
+            "Injection pending",
+            Some("2026-10-27"),
+            ReminderStatus::Open,
+            setup_at,
+        );
+        let expected = crate::services::reminders::get_file_ref(&root, ID)
+            .unwrap()
+            .hash;
 
         set_test_failpoint(Some(TestFailpoint::AfterPendingWrite));
-        let error = apply_reminder_action(&root, MACHINE_ID, ID, CarryOverAction::Replan, Some("2026-10-30"), &expected, "2026-10-27", "2026-10-28", at("2026-10-28T09:00:00.000Z")).unwrap_err();
+        let error = apply_reminder_action(
+            &root,
+            MACHINE_ID,
+            ID,
+            CarryOverAction::Replan,
+            Some("2026-10-30"),
+            &expected,
+            "2026-10-27",
+            "2026-10-28",
+            at("2026-10-28T09:00:00.000Z"),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::Internal);
-        assert_eq!(crate::services::reminders::read_reminder(&root, ID).unwrap().due_date.as_deref(), Some("2026-10-27"));
+        assert_eq!(
+            crate::services::reminders::read_reminder(&root, ID)
+                .unwrap()
+                .due_date
+                .as_deref(),
+            Some("2026-10-27")
+        );
 
-        let (restarted, _) = load_or_create_vault_machine(&root, MACHINE_ID, &profile(), at("2026-10-28T10:00:00.000Z"), "/tmp/other").unwrap();
-        assert_eq!(crate::services::reminders::read_reminder(&root, ID).unwrap().due_date.as_deref(), Some("2026-10-30"));
+        let (restarted, _) = load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-28T10:00:00.000Z"),
+            "/tmp/other",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::services::reminders::read_reminder(&root, ID)
+                .unwrap()
+                .due_date
+                .as_deref(),
+            Some("2026-10-30")
+        );
         assert_eq!(restarted.local_state.reminder_history.len(), 1);
-        assert!(matches!(restarted.local_state.reminder_history[0].status, ReminderHistoryStatus::Applied));
-        let (again, _) = reconcile_pending(&root, MACHINE_ID, at("2026-10-28T11:00:00.000Z")).unwrap();
-        assert_eq!(again.local_state.reminder_history.len(), 1, "rejeu sans doublon");
+        assert!(matches!(
+            restarted.local_state.reminder_history[0].status,
+            ReminderHistoryStatus::Applied
+        ));
+        let (again, _) =
+            reconcile_pending(&root, MACHINE_ID, at("2026-10-28T11:00:00.000Z")).unwrap();
+        assert_eq!(
+            again.local_state.reminder_history.len(),
+            1,
+            "rejeu sans doublon"
+        );
     }
 
     #[test]
     fn reminder_write_injection_after_reminder_write_is_reconciled_after_restart_once() {
         let (_dir, root) = vault();
         let setup_at = at("2026-10-27T08:00:00.000Z");
-        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault").unwrap();
-        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()[0].id.clone();
+        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault")
+            .unwrap();
+        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()
+            [0]
+        .id
+        .clone();
         const ID: &str = "0199a1b2-0000-7000-8000-000000000402";
-        save_dated_reminder(&root, &list_id, ID, "Injection rappel", Some("2026-10-27"), ReminderStatus::Open, setup_at);
-        let expected = crate::services::reminders::get_file_ref(&root, ID).unwrap().hash;
+        save_dated_reminder(
+            &root,
+            &list_id,
+            ID,
+            "Injection rappel",
+            Some("2026-10-27"),
+            ReminderStatus::Open,
+            setup_at,
+        );
+        let expected = crate::services::reminders::get_file_ref(&root, ID)
+            .unwrap()
+            .hash;
 
         set_test_failpoint(Some(TestFailpoint::AfterReminderWrite));
-        let error = apply_reminder_action(&root, MACHINE_ID, ID, CarryOverAction::Abandon, None, &expected, "2026-10-27", "2026-10-28", at("2026-10-28T09:00:00.000Z")).unwrap_err();
+        let error = apply_reminder_action(
+            &root,
+            MACHINE_ID,
+            ID,
+            CarryOverAction::Abandon,
+            None,
+            &expected,
+            "2026-10-27",
+            "2026-10-28",
+            at("2026-10-28T09:00:00.000Z"),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::Internal);
-        assert_eq!(crate::services::reminders::read_reminder(&root, ID).unwrap().status, ReminderStatus::Abandoned);
+        assert_eq!(
+            crate::services::reminders::read_reminder(&root, ID)
+                .unwrap()
+                .status,
+            ReminderStatus::Abandoned
+        );
 
-        let (restarted, _) = load_or_create_vault_machine(&root, MACHINE_ID, &profile(), at("2026-10-28T10:00:00.000Z"), "/tmp/other").unwrap();
+        let (restarted, _) = load_or_create_vault_machine(
+            &root,
+            MACHINE_ID,
+            &profile(),
+            at("2026-10-28T10:00:00.000Z"),
+            "/tmp/other",
+        )
+        .unwrap();
         assert_eq!(restarted.local_state.reminder_history.len(), 1);
-        assert!(matches!(restarted.local_state.reminder_history[0].status, ReminderHistoryStatus::Applied));
-        let (again, _) = reconcile_pending(&root, MACHINE_ID, at("2026-10-28T11:00:00.000Z")).unwrap();
-        assert_eq!(again.local_state.reminder_history.len(), 1, "rejeu ne double pas l'application");
+        assert!(matches!(
+            restarted.local_state.reminder_history[0].status,
+            ReminderHistoryStatus::Applied
+        ));
+        let (again, _) =
+            reconcile_pending(&root, MACHINE_ID, at("2026-10-28T11:00:00.000Z")).unwrap();
+        assert_eq!(
+            again.local_state.reminder_history.len(),
+            1,
+            "rejeu ne double pas l'application"
+        );
     }
 
     #[test]
     fn report_actions_preserve_unknown_numeric_and_array_extensions_and_abandon_masks() {
         let (_dir, root) = vault();
         let setup_at = at("2026-10-27T08:00:00.000Z");
-        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault").unwrap();
-        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()[0].id.clone();
-        let actions = [CarryOverAction::Tomorrow, CarryOverAction::Replan, CarryOverAction::Abandon, CarryOverAction::Restore];
+        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault")
+            .unwrap();
+        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()
+            [0]
+        .id
+        .clone();
+        let actions = [
+            CarryOverAction::Tomorrow,
+            CarryOverAction::Replan,
+            CarryOverAction::Abandon,
+            CarryOverAction::Restore,
+        ];
         for (index, action) in actions.into_iter().enumerate() {
             let id = format!("0199a1b2-0000-7000-8000-0000000005{:02}", index + 1);
-            save_dated_reminder(&root, &list_id, &id, "extensions", Some("2026-10-27"), if action == CarryOverAction::Restore { ReminderStatus::Abandoned } else { ReminderStatus::Open }, setup_at);
+            save_dated_reminder(
+                &root,
+                &list_id,
+                &id,
+                "extensions",
+                Some("2026-10-27"),
+                if action == CarryOverAction::Restore {
+                    ReminderStatus::Abandoned
+                } else {
+                    ReminderStatus::Open
+                },
+                setup_at,
+            );
             let path = root.join("reminders").join(format!("{id}.json"));
             let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             value["futureNumber"] = serde_json::json!(99);
             value["futureNested"] = serde_json::json!({"number": 7, "array": [1, 2, 3]});
             std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-            let expected = crate::services::reminders::get_file_ref(&root, &id).unwrap().hash;
-            let due = (action == CarryOverAction::Tomorrow || action == CarryOverAction::Replan).then_some("2026-10-30");
-            apply_reminder_action(&root, MACHINE_ID, &id, action, due, &expected, "2026-10-27", "2026-10-28", at("2026-10-28T09:00:00.000Z")).unwrap();
+            let expected = crate::services::reminders::get_file_ref(&root, &id)
+                .unwrap()
+                .hash;
+            let due = (action == CarryOverAction::Tomorrow || action == CarryOverAction::Replan)
+                .then_some("2026-10-30");
+            apply_reminder_action(
+                &root,
+                MACHINE_ID,
+                &id,
+                action,
+                due,
+                &expected,
+                "2026-10-27",
+                "2026-10-28",
+                at("2026-10-28T09:00:00.000Z"),
+            )
+            .unwrap();
             let persisted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(persisted["futureNumber"], 99);
-            assert_eq!(persisted["futureNested"], serde_json::json!({"number": 7, "array": [1, 2, 3]}));
-            let listed = crate::services::reminders::list(&root, None, setup_at, 4, Tz::UTC).unwrap();
-            if action == CarryOverAction::Abandon { assert!(!listed.iter().any(|item| item.id == id), "abandoned must be masked"); }
-            if action == CarryOverAction::Restore { assert!(listed.iter().any(|item| item.id == id)); }
+            assert_eq!(
+                persisted["futureNested"],
+                serde_json::json!({"number": 7, "array": [1, 2, 3]})
+            );
+            let listed =
+                crate::services::reminders::list(&root, None, setup_at, 4, Tz::UTC).unwrap();
+            if action == CarryOverAction::Abandon {
+                assert!(
+                    !listed.iter().any(|item| item.id == id),
+                    "abandoned must be masked"
+                );
+            }
+            if action == CarryOverAction::Restore {
+                assert!(listed.iter().any(|item| item.id == id));
+            }
         }
     }
 
@@ -1137,21 +1611,63 @@ mod tests {
     fn abandon_restore_report_and_replan_are_idempotent_and_restore_clears_abandoned_at() {
         let (_dir, root) = vault();
         let setup_at = at("2026-10-27T08:00:00.000Z");
-        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault").unwrap();
-        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()[0].id.clone();
+        load_or_create_vault_machine(&root, MACHINE_ID, &profile(), setup_at, "/tmp/vault")
+            .unwrap();
+        let list_id = crate::services::reminders::list_defs(&root, MACHINE_ID, setup_at).unwrap()
+            [0]
+        .id
+        .clone();
         const ID: &str = "0199a1b2-0000-7000-8000-000000000403";
-        save_dated_reminder(&root, &list_id, ID, "Décisions", Some("2026-10-27"), ReminderStatus::Open, setup_at);
-        let expected = crate::services::reminders::get_file_ref(&root, ID).unwrap().hash;
-        apply_reminder_action(&root, MACHINE_ID, ID, CarryOverAction::Abandon, None, &expected, "2026-10-27", "2026-10-28", at("2026-10-28T09:00:00.000Z")).unwrap();
+        save_dated_reminder(
+            &root,
+            &list_id,
+            ID,
+            "Décisions",
+            Some("2026-10-27"),
+            ReminderStatus::Open,
+            setup_at,
+        );
+        let expected = crate::services::reminders::get_file_ref(&root, ID)
+            .unwrap()
+            .hash;
+        apply_reminder_action(
+            &root,
+            MACHINE_ID,
+            ID,
+            CarryOverAction::Abandon,
+            None,
+            &expected,
+            "2026-10-27",
+            "2026-10-28",
+            at("2026-10-28T09:00:00.000Z"),
+        )
+        .unwrap();
         let abandoned = crate::services::reminders::read_reminder(&root, ID).unwrap();
         assert_eq!(abandoned.status, ReminderStatus::Abandoned);
         assert!(abandoned.abandoned_at.is_some());
-        let expected = crate::services::reminders::get_file_ref(&root, ID).unwrap().hash;
-        apply_reminder_action(&root, MACHINE_ID, ID, CarryOverAction::Restore, None, &expected, "2026-10-27", "2026-10-29", at("2026-10-29T09:00:00.000Z")).unwrap();
+        let expected = crate::services::reminders::get_file_ref(&root, ID)
+            .unwrap()
+            .hash;
+        apply_reminder_action(
+            &root,
+            MACHINE_ID,
+            ID,
+            CarryOverAction::Restore,
+            None,
+            &expected,
+            "2026-10-27",
+            "2026-10-29",
+            at("2026-10-29T09:00:00.000Z"),
+        )
+        .unwrap();
         let restored = crate::services::reminders::read_reminder(&root, ID).unwrap();
         assert_eq!(restored.status, ReminderStatus::Open);
         assert!(restored.abandoned_at.is_none());
-        let history = read_vault_machine(&root, MACHINE_ID).unwrap().0.local_state.reminder_history;
+        let history = read_vault_machine(&root, MACHINE_ID)
+            .unwrap()
+            .0
+            .local_state
+            .reminder_history;
         assert_eq!(history.iter().filter(|e| e.reminder_id == ID).count(), 2);
     }
 

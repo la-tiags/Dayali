@@ -279,7 +279,10 @@ pub fn delete(
         }
         let destination = vault_paths::resolve_write(root, &trash_rel, true)?;
         std::fs::rename(&source, &destination.absolute).map_err(|error| {
-            DayaliError::from_io(&error, "déplacement de la note vers la corbeille impossible")
+            DayaliError::from_io(
+                &error,
+                "déplacement de la note vers la corbeille impossible",
+            )
         })?;
         return Ok(());
     }
@@ -320,7 +323,10 @@ mod tests {
         let (_dir, root) = vault();
         let mut created = save(
             &root,
-            note("feed-1|uid-1|2026-11-12T09:00:00.000Z", "Apporter le dossier"),
+            note(
+                "feed-1|uid-1|2026-11-12T09:00:00.000Z",
+                "Apporter le dossier",
+            ),
             None,
             MACHINE,
             parse_iso(T0).unwrap(),
@@ -328,7 +334,10 @@ mod tests {
         .unwrap();
         assert!(created.revision.is_some());
         let rel = note_rel_path(&created.key);
-        assert_eq!(rel, format!("{NOTES_DIR}/{}.json", sha256_bytes(created.key.as_bytes())));
+        assert_eq!(
+            rel,
+            format!("{NOTES_DIR}/{}.json", sha256_bytes(created.key.as_bytes()))
+        );
 
         let listed = list(&root).unwrap();
         assert_eq!(listed.items.len(), 1);
@@ -360,13 +369,26 @@ mod tests {
             parse_iso(T0).unwrap(),
         )
         .unwrap();
-        let error = save(&root, note("k", "v2"), None, MACHINE, parse_iso(T0).unwrap())
-            .expect_err("une mise à jour sans hash doit être refusée");
+        let error = save(
+            &root,
+            note("k", "v2"),
+            None,
+            MACHINE,
+            parse_iso(T0).unwrap(),
+        )
+        .expect_err("une mise à jour sans hash doit être refusée");
         assert_eq!(error.code, ErrorCode::PreconditionFailed);
         assert_eq!(list(&root).unwrap().items[0].text, "v1");
 
         let stale = format!("0{}", created.revision.unwrap());
-        assert!(save(&root, note("k", "v3"), Some(&stale), MACHINE, parse_iso(T0).unwrap()).is_err());
+        assert!(save(
+            &root,
+            note("k", "v3"),
+            Some(&stale),
+            MACHINE,
+            parse_iso(T0).unwrap()
+        )
+        .is_err());
         assert_eq!(list(&root).unwrap().items[0].text, "v1");
     }
 
@@ -381,10 +403,19 @@ mod tests {
             parse_iso(T0).unwrap(),
         )
         .unwrap();
-        delete(&root, "k", created.revision.as_deref().unwrap(), parse_iso(T0).unwrap()).unwrap();
+        delete(
+            &root,
+            "k",
+            created.revision.as_deref().unwrap(),
+            parse_iso(T0).unwrap(),
+        )
+        .unwrap();
         assert!(list(&root).unwrap().items.is_empty());
         let trash = root.join(TRASH_NOTES_DIR);
-        let names: Vec<_> = std::fs::read_dir(&trash).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(&trash)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
         assert_eq!(names.len(), 1);
     }
 

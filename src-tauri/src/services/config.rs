@@ -50,7 +50,10 @@ pub fn read(root: &Path) -> Result<(Config, FileRef), DayaliError> {
     read_with_migration(root, false)
 }
 
-fn read_with_migration(root: &Path, already_migrated: bool) -> Result<(Config, FileRef), DayaliError> {
+fn read_with_migration(
+    root: &Path,
+    already_migrated: bool,
+) -> Result<(Config, FileRef), DayaliError> {
     let resolved = paths::resolve_read(root, CONFIG_REL_PATH)?;
     let bytes = vault_fs::read_bytes_limited(&resolved.absolute, MAX_CONFIG_BYTES)?;
     let text = vault_fs::decode_utf8(&bytes, CONFIG_REL_PATH)?;
@@ -350,7 +353,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(patched.config.day_start_hour, 5);
-        assert_eq!(patched.config.appearance.theme, crate::models::config::Theme::Dark);
+        assert_eq!(
+            patched.config.appearance.theme,
+            crate::models::config::Theme::Dark
+        );
         assert_ne!(patched.revision, current.revision);
 
         let next = patch(
@@ -360,7 +366,10 @@ mod tests {
         )
         .unwrap();
         assert!(!next.config.appearance.greeting.variants);
-        assert_eq!(next.config.appearance.theme, crate::models::config::Theme::Dark);
+        assert_eq!(
+            next.config.appearance.theme,
+            crate::models::config::Theme::Dark
+        );
     }
 
     #[test]
@@ -431,10 +440,9 @@ mod tests {
 
         let saved = backups(&root);
         assert_eq!(saved.len(), 1, "une sauvegarde v1 doit être conservée");
-        let backup: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(root.join(".dayali").join(&saved[0])).unwrap(),
-        )
-        .unwrap();
+        let backup: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join(".dayali").join(&saved[0])).unwrap())
+                .unwrap();
         assert_eq!(backup, original);
 
         // Deuxième lecture : plus aucune migration ni sauvegarde supplémentaire.

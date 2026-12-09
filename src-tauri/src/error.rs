@@ -179,7 +179,11 @@ impl From<serde_json::Error> for DayaliError {
     fn from(error: serde_json::Error) -> Self {
         Self::new(
             ErrorCode::SchemaInvalid,
-            format!("JSON invalide (ligne {}, colonne {})", error.line(), error.column()),
+            format!(
+                "JSON invalide (ligne {}, colonne {})",
+                error.line(),
+                error.column()
+            ),
         )
         .with_details(serde_json::json!({ "path": serde_json::Value::Null }))
     }
@@ -192,9 +196,13 @@ mod tests {
     #[test]
     fn error_codes_are_the_contract_strings() {
         assert_eq!(ErrorCode::VaultNotOpen.as_str(), "E_VAULT_NOT_OPEN");
-        assert_eq!(ErrorCode::PreconditionFailed.as_str(), "E_PRECONDITION_FAILED");
+        assert_eq!(
+            ErrorCode::PreconditionFailed.as_str(),
+            "E_PRECONDITION_FAILED"
+        );
         assert_eq!(ErrorCode::PathEscape.as_str(), "E_PATH_ESCAPE");
-        let encoded = serde_json::to_value(DayaliError::new(ErrorCode::Conflict, "conflit")).unwrap();
+        let encoded =
+            serde_json::to_value(DayaliError::new(ErrorCode::Conflict, "conflit")).unwrap();
         assert_eq!(encoded["code"], "E_CONFLICT");
         assert_eq!(encoded["retryable"], false);
         assert!(encoded.get("details").is_none());

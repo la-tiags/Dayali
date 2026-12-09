@@ -24,8 +24,8 @@
   "properties": {
     "schemaVersion": {
       "type": "integer",
-      "const": 2,
-      "description": "Version du format de config.json. Incrémentée uniquement en cas de migration (voir docs/PLAN.md §4.0 et services/migrations.rs)."
+      "const": 3,
+      "description": "Version du format de config.json. Incrémentée uniquement en cas de migration (voir docs/PLAN.md §4.0 et services/migrations.rs). v3 : thème « amoled » ; photo d'accueil Unsplash par défaut (l'ancien défaut « bundled » devient « unsplash »)."
     },
     "dayStartHour": {
       "type": "integer",
@@ -225,12 +225,23 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "mode",
             "unsplashQuery",
             "showCredit",
             "dim"
           ],
-          "description": "Photo d'accueil : paysage Unsplash renouvelé chaque jour, clé partagée intégrée aux releases officielles. Aucun fournisseur ni aucune clé n'est configurable par l'utilisateur ; les photos embarquées servent de secours hors ligne.",
+          "description": "Photo d'accueil : par défaut, un paysage Unsplash renouvelé chaque jour (clé partagée injectée à la compilation des releases officielles, jamais dans les sources). Les photos CC0 embarquées servent de secours hors connexion ou sans clé. Aucune clé n'est configurable par l'utilisateur.",
           "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "unsplash",
+                "bundled",
+                "folder"
+              ],
+              "default": "unsplash",
+              "description": "Source de la photo. unsplash (défaut) = paysage du jour en ligne, secours embarqué hors connexion. bundled = photos embarquées uniquement (aucun appel réseau). folder = dossier de photos perso (V2). Décision du 04/12/2026."
+            },
             "unsplashQuery": {
               "type": [
                 "string",

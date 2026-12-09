@@ -18,9 +18,7 @@ pub fn machine_local_get(state: State<'_, AppState>) -> Result<MachineLocal, Day
 
 /// `localState` du fichier machine du vault courant.
 #[tauri::command]
-pub fn machine_local_state_get(
-    state: State<'_, AppState>,
-) -> Result<LocalState, DayaliError> {
+pub fn machine_local_state_get(state: State<'_, AppState>) -> Result<LocalState, DayaliError> {
     let (root, machine_id) = vault_ids(&state)?;
     let (machine, _) = machine::read_vault_machine(&root, &machine_id)?;
     Ok(machine.local_state)
@@ -35,7 +33,6 @@ pub fn machine_local_state_patch(
 ) -> Result<LocalState, DayaliError> {
     let _guard = state.lock_writes()?;
     let (root, machine_id) = vault_ids(&state)?;
-    let (local, _) =
-        machine::patch_local_state(&root, &machine_id, &patch, &expected_revision)?;
+    let (local, _) = machine::patch_local_state(&root, &machine_id, &patch, &expected_revision)?;
     Ok(local)
 }

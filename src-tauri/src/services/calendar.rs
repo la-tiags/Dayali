@@ -56,11 +56,17 @@ fn ics_files(dir: &Path) -> Result<Vec<String>, DayaliError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(DayaliError::from_io(&error, "dossier du calendrier illisible")),
+        Err(error) => {
+            return Err(DayaliError::from_io(
+                &error,
+                "dossier du calendrier illisible",
+            ))
+        }
     };
     let mut names = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|error| DayaliError::from_io(&error, "entrée du dossier illisible"))?;
+        let entry =
+            entry.map_err(|error| DayaliError::from_io(&error, "entrée du dossier illisible"))?;
         let file_type = entry
             .file_type()
             .map_err(|error| DayaliError::from_io(&error, "type d'entrée illisible"))?;
@@ -78,7 +84,11 @@ fn ics_files(dir: &Path) -> Result<Vec<String>, DayaliError> {
     Ok(names)
 }
 
-pub fn read_event(root: &Path, id: &str, fallback_tz: &str) -> Result<LocalCalendarEvent, DayaliError> {
+pub fn read_event(
+    root: &Path,
+    id: &str,
+    fallback_tz: &str,
+) -> Result<LocalCalendarEvent, DayaliError> {
     validate_entity_id(id, "/id")?;
     let rel = calendar_rel_path(id);
     let (text, _) = vault_fs::read_text(root, &rel, MAX_EVENT_BYTES)?;
@@ -136,9 +146,9 @@ pub fn list_window(
             "la date de fin doit être postérieure ou égale à la date de début",
         ));
     }
-    let end_date = to_date.succ_opt().ok_or_else(|| {
-        DayaliError::schema_invalid("/to", "date de fin hors limites")
-    })?;
+    let end_date = to_date
+        .succ_opt()
+        .ok_or_else(|| DayaliError::schema_invalid("/to", "date de fin hors limites"))?;
     let from_midnight = display_tz
         .from_local_datetime(&from_date.and_hms_opt(0, 0, 0).unwrap())
         .single()
@@ -154,13 +164,20 @@ pub fn list_window(
         .into_iter()
         .filter(|event| match (&event.start, &event.end) {
             (EventTimePoint::Date { date: start }, EventTimePoint::Date { date: end }) => {
-                let Ok(start) = NaiveDate::parse_from_str(start, "%Y-%m-%d") else { return false };
-                let Ok(end) = NaiveDate::parse_from_str(end, "%Y-%m-%d") else { return false };
+                let Ok(start) = NaiveDate::parse_from_str(start, "%Y-%m-%d") else {
+                    return false;
+                };
+                let Ok(end) = NaiveDate::parse_from_str(end, "%Y-%m-%d") else {
+                    return false;
+                };
                 start < end_date && end > from_date
             }
-            (EventTimePoint::DateTime { date_time: start, .. }, EventTimePoint::DateTime { date_time: end, .. }) => {
-                *start < end_midnight && *end > from_midnight
-            }
+            (
+                EventTimePoint::DateTime {
+                    date_time: start, ..
+                },
+                EventTimePoint::DateTime { date_time: end, .. },
+            ) => *start < end_midnight && *end > from_midnight,
             _ => false,
         })
         .collect();
@@ -220,12 +237,7 @@ fn move_to_trash(
     ))
 }
 
-pub fn delete(
-    root: &Path,
-    id: &str,
-    expected: &str,
-    at: DateTime<Utc>,
-) -> Result<(), DayaliError> {
+pub fn delete(root: &Path, id: &str, expected: &str, at: DateTime<Utc>) -> Result<(), DayaliError> {
     validate_entity_id(id, "/id")?;
     validate_expected(Some(expected))?;
 
@@ -526,7 +538,15 @@ mod tests {
     #[test]
     fn create_read_roundtrip_and_restart() {
         let h = Harness::new();
-        let saved = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
+        let saved = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
         assert!(!saved.id.is_empty());
         let read = read_event(&h.root, &saved.id, "Europe/Paris").unwrap();
         let mut expected = saved.clone();
@@ -534,7 +554,9 @@ mod tests {
         assert_eq!(read, expected);
         // restart
         let st = h.restart();
-        let (root, _) = st.with_vault(|o| Ok((o.root.clone(), o.machine_id.clone()))).unwrap();
+        let (root, _) = st
+            .with_vault(|o| Ok((o.root.clone(), o.machine_id.clone())))
+            .unwrap();
         let read2 = read_event(&root, &saved.id, "Europe/Paris").unwrap();
         let mut expected2 = saved.clone();
         expected2.machine_id = None;
@@ -544,11 +566,27 @@ mod tests {
     #[test]
     fn edit_with_expected_hash() {
         let h = Harness::new();
-        let created = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
+        let created = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
         let current = get_file_ref(&h.root, &created.id).unwrap();
         let mut incoming = created.clone();
         incoming.title = "Mis à jour".to_string();
-        let saved = save(&h.root, incoming, Some(&current.hash), &h.machine_id, instant(T1), "Europe/Paris").unwrap();
+        let saved = save(
+            &h.root,
+            incoming,
+            Some(&current.hash),
+            &h.machine_id,
+            instant(T1),
+            "Europe/Paris",
+        )
+        .unwrap();
         assert_eq!(saved.title, "Mis à jour");
         assert_eq!(saved.updated_at, T1);
     }
@@ -556,26 +594,62 @@ mod tests {
     #[test]
     fn delete_moves_to_trash() {
         let h = Harness::new();
-        let created = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
+        let created = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
         let current = get_file_ref(&h.root, &created.id).unwrap();
         delete(&h.root, &created.id, &current.hash, instant(T1)).unwrap();
-        assert!(!h.root.join(CALENDAR_DIR).join(format!("{}.ics", created.id)).exists());
-        assert!(h.root.join(TRASH_CALENDAR_DIR).join(format!("{}.ics", created.id)).is_file());
+        assert!(!h
+            .root
+            .join(CALENDAR_DIR)
+            .join(format!("{}.ics", created.id))
+            .exists());
+        assert!(h
+            .root
+            .join(TRASH_CALENDAR_DIR)
+            .join(format!("{}.ics", created.id))
+            .is_file());
     }
 
     #[test]
     fn stale_hash_writes_conflict_copy() {
         let h = Harness::new();
-        let created = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
-        let path = h.root.join(CALENDAR_DIR).join(format!("{}.ics", created.id));
+        let created = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
+        let path = h
+            .root
+            .join(CALENDAR_DIR)
+            .join(format!("{}.ics", created.id));
         let before = std::fs::read(&path).unwrap();
         let stale = hash::sha256_bytes(b"autre");
         let mut incoming = created.clone();
         incoming.title = "Concurrent".to_string();
-        let err = save(&h.root, incoming, Some(&stale), &h.machine_id, instant(T1), "Europe/Paris").unwrap_err();
+        let err = save(
+            &h.root,
+            incoming,
+            Some(&stale),
+            &h.machine_id,
+            instant(T1),
+            "Europe/Paris",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::PreconditionFailed);
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        let conflicts: Vec<_> = std::fs::read_dir(h.root.join(CALENDAR_DIR)).unwrap()
+        let conflicts: Vec<_> = std::fs::read_dir(h.root.join(CALENDAR_DIR))
+            .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().to_string())
             .filter(|n| n.contains(".conflict-"))
@@ -586,7 +660,14 @@ mod tests {
     #[test]
     fn list_window_rejects_inverted_range() {
         let h = Harness::new();
-        let error = list_window(&h.root, "Europe/Paris", "2026-10-28", "2026-10-27", "Europe/Paris".parse().unwrap()).unwrap_err();
+        let error = list_window(
+            &h.root,
+            "Europe/Paris",
+            "2026-10-28",
+            "2026-10-27",
+            "Europe/Paris".parse().unwrap(),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 
@@ -596,11 +677,38 @@ mod tests {
         let mut later = new_event(true);
         later.id = "0199a1b2-c5d6-7197-9c93-0e1f2a3b4c6e".to_string();
         later.uid = format!("{}@dayali.local", later.id);
-        later.start = EventTimePoint::Date { date: "2026-10-29".to_string() };
-        later.end = EventTimePoint::Date { date: "2026-10-30".to_string() };
-        save(&h.root, later, None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
-        save(&h.root, new_event(true), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
-        let (items, warnings) = list_window(&h.root, "Europe/Paris", "2026-10-28", "2026-10-29", "Europe/Paris".parse().unwrap()).unwrap();
+        later.start = EventTimePoint::Date {
+            date: "2026-10-29".to_string(),
+        };
+        later.end = EventTimePoint::Date {
+            date: "2026-10-30".to_string(),
+        };
+        save(
+            &h.root,
+            later,
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
+        save(
+            &h.root,
+            new_event(true),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
+        let (items, warnings) = list_window(
+            &h.root,
+            "Europe/Paris",
+            "2026-10-28",
+            "2026-10-29",
+            "Europe/Paris".parse().unwrap(),
+        )
+        .unwrap();
         assert!(warnings.is_empty());
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].start.to_iso(), "2026-10-29");
@@ -609,8 +717,19 @@ mod tests {
     #[test]
     fn corrupt_file_ignored_with_warning() {
         let h = Harness::new();
-        let created = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
-        let path = h.root.join(CALENDAR_DIR).join(format!("{}.ics", created.id));
+        let created = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
+        let path = h
+            .root
+            .join(CALENDAR_DIR)
+            .join(format!("{}.ics", created.id));
         let before = std::fs::read(&path).unwrap();
         std::fs::write(&path, b"not ics").unwrap();
         let (items, warnings) = list_tolerant(&h.root, "Europe/Paris").unwrap();
@@ -624,8 +743,17 @@ mod tests {
     #[test]
     fn all_day_value_date() {
         let h = Harness::new();
-        let saved = save(&h.root, new_event(true), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
-        let bytes = std::fs::read(h.root.join(CALENDAR_DIR).join(format!("{}.ics", saved.id))).unwrap();
+        let saved = save(
+            &h.root,
+            new_event(true),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
+        let bytes =
+            std::fs::read(h.root.join(CALENDAR_DIR).join(format!("{}.ics", saved.id))).unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains("VALUE=DATE"));
         let back = read_event(&h.root, &saved.id, "Europe/Paris").unwrap();
@@ -635,7 +763,15 @@ mod tests {
     #[test]
     fn roundtrip_ics_equality_except_machine_id() {
         let h = Harness::new();
-        let ev = save(&h.root, new_event(false), None, &h.machine_id, instant(T0), "Europe/Paris").unwrap();
+        let ev = save(
+            &h.root,
+            new_event(false),
+            None,
+            &h.machine_id,
+            instant(T0),
+            "Europe/Paris",
+        )
+        .unwrap();
         let ics = ics::to_ics(&ev).unwrap();
         let back = ics::from_ics(&ics, &ev.id, "Europe/Paris").unwrap();
         let mut expected = ev.clone();

@@ -123,7 +123,10 @@ pub fn open(
             .with_details(serde_json::json!({ "path": display_requested })));
         }
         Err(error) => {
-            return Err(DayaliError::from_io(&error, "dossier du vault inaccessible"));
+            return Err(DayaliError::from_io(
+                &error,
+                "dossier du vault inaccessible",
+            ));
         }
     }
 
@@ -146,8 +149,7 @@ pub fn open(
     )?;
 
     // Dernière étape : une ouverture n'est mémorisée qu'une fois réussie.
-    let next_local =
-        machine::remember_vault(state.local_path(), &display_root, &local.machine_id)?;
+    let next_local = machine::remember_vault(state.local_path(), &display_root, &local.machine_id)?;
 
     let open = OpenVault {
         root,
@@ -185,10 +187,10 @@ fn validate_vault_name(name: &str) -> Result<String, DayaliError> {
         ));
     }
     if name == "." || name == ".." {
-        return Err(DayaliError::path_escape(
-            "les noms « . » et « .. » sont interdits",
-        )
-        .with_details(serde_json::json!({ "path": "/name" })));
+        return Err(
+            DayaliError::path_escape("les noms « . » et « .. » sont interdits")
+                .with_details(serde_json::json!({ "path": "/name" })),
+        );
     }
     if let Some(character) = name
         .chars()
@@ -297,7 +299,9 @@ pub fn create(
                         "« {display} » existe déjà et n'est pas un dossier ; rien n'a été modifié."
                     ),
                 )
-                .with_details(serde_json::json!({ "path": display, "reason": "not_a_directory" })));
+                .with_details(
+                    serde_json::json!({ "path": display, "reason": "not_a_directory" }),
+                ));
             }
             let mut entries = std::fs::read_dir(&target)
                 .map_err(|error| DayaliError::from_io(&error, "dossier cible inaccessible"))?;
@@ -341,10 +345,7 @@ pub fn create(
             ));
         }
         let requested = target_canonical.to_str().ok_or_else(|| {
-            DayaliError::schema_invalid(
-                "/parentPath",
-                "chemin du vault non représentable en UTF-8",
-            )
+            DayaliError::schema_invalid("/parentPath", "chemin du vault non représentable en UTF-8")
         })?;
         open(state, requested, at)
     })();
@@ -403,10 +404,7 @@ fn discard_created_target(target: &Path, created: bool) -> Result<(), DayaliErro
                 )));
             }
             std::fs::remove_dir_all(&internal).map_err(|error| {
-                DayaliError::from_io(
-                    &error,
-                    "nettoyage du dossier de vault incomplet impossible",
-                )
+                DayaliError::from_io(&error, "nettoyage du dossier de vault incomplet impossible")
             })
         }
         // Rien n'a été écrit (échec avant `ensure_internal_dir`) : le dossier
@@ -451,7 +449,7 @@ mod tests {
     use super::*;
     use crate::app_state::LocalSlot;
     use crate::models::common::{parse_iso, AppPaths};
-    use crate::models::machine::{Arch, Platform, MachineProfile};
+    use crate::models::machine::{Arch, MachineProfile, Platform};
 
     fn profile() -> MachineProfile {
         MachineProfile {
@@ -485,9 +483,11 @@ mod tests {
 
     fn state(dir: &Path) -> AppState {
         let (_, local_path) = app_paths(dir);
-        let (local, _) =
-            machine::load_or_init_local(&local_path, parse_iso("2026-10-27T08:00:00.000Z").unwrap())
-                .unwrap();
+        let (local, _) = machine::load_or_init_local(
+            &local_path,
+            parse_iso("2026-10-27T08:00:00.000Z").unwrap(),
+        )
+        .unwrap();
         state_with(dir, LocalSlot::Ready(local))
     }
 
@@ -524,10 +524,16 @@ mod tests {
             .join(format!(".dayali/machines/{}.json", open.machine_id))
             .is_file());
         for module in ["calendar", "reminders", "journal", "projects", "quotes"] {
-            assert!(!vault_path.join(module).exists(), "dossier {module} créé à tort");
+            assert!(
+                !vault_path.join(module).exists(),
+                "dossier {module} créé à tort"
+            );
         }
         assert_eq!(local.recent_vaults[0], open.display_root);
-        assert_eq!(local.last_vault_path.as_deref(), Some(open.display_root.as_str()));
+        assert_eq!(
+            local.last_vault_path.as_deref(),
+            Some(open.display_root.as_str())
+        );
     }
 
     #[test]
@@ -593,7 +599,10 @@ mod tests {
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
         assert_eq!(error.details.clone().unwrap()["path"], "/path");
         assert_eq!(std::fs::read(&file).unwrap(), b"contenu");
-        assert_eq!(entries(parent_dir.path()), vec!["pas-un-dossier".to_string()]);
+        assert_eq!(
+            entries(parent_dir.path()),
+            vec!["pas-un-dossier".to_string()]
+        );
         assert!(state.local().unwrap().recent_vaults.is_empty());
     }
 
@@ -617,10 +626,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, crate::error::ErrorCode::SchemaInvalid);
-        assert_eq!(
-            error.details.unwrap()["path"],
-            "/schemaVersion"
-        );
+        assert_eq!(error.details.unwrap()["path"], "/schemaVersion");
         assert_eq!(std::fs::read(&config_path).unwrap(), bytes);
         let local = state.local().unwrap();
         assert_eq!(local.recent_vaults, Vec::<String>::new());
@@ -734,13 +740,19 @@ mod tests {
             .join(format!(".dayali/machines/{}.json", open.machine_id))
             .is_file());
         for module in ["calendar", "reminders", "journal", "projects", "quotes"] {
-            assert!(!target.join(module).exists(), "dossier {module} créé à tort");
+            assert!(
+                !target.join(module).exists(),
+                "dossier {module} créé à tort"
+            );
         }
         // Aucun dossier frère, aucune imbrication `<nom>/<nom>/`.
         assert_eq!(entries(parent_dir.path()), vec!["MonVault".to_string()]);
         assert!(!target.join("MonVault").exists());
         assert_eq!(local.recent_vaults[0], open.display_root);
-        assert_eq!(local.last_vault_path.as_deref(), Some(open.display_root.as_str()));
+        assert_eq!(
+            local.last_vault_path.as_deref(),
+            Some(open.display_root.as_str())
+        );
     }
 
     #[test]
@@ -749,7 +761,13 @@ mod tests {
         let target = parent_dir.path().join("MonVault");
         std::fs::create_dir(&target).unwrap();
 
-        let (open, _) = create(&state, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap();
+        let (open, _) = create(
+            &state,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap();
         assert_eq!(open.name, "MonVault");
         assert!(target.join(".dayali/config.json").is_file());
         assert_eq!(entries(parent_dir.path()), vec!["MonVault".to_string()]);
@@ -762,8 +780,13 @@ mod tests {
         let broken = broken_state(state_dir.path());
         let target = parent_dir.path().join("MonVault");
 
-        let error =
-            create(&broken, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap_err();
+        let error = create(
+            &broken,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
         assert_eq!(error.details.clone().unwrap()["path"], "/machineId");
@@ -781,8 +804,13 @@ mod tests {
         let target = parent_dir.path().join("MonVault");
         std::fs::create_dir(&target).unwrap();
 
-        let error =
-            create(&broken, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap_err();
+        let error = create(
+            &broken,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
         assert!(
@@ -800,8 +828,13 @@ mod tests {
         // second `create` sur le même dossier vide réussit (sinon il serait
         // refusé comme « non vide » à cause du `.dayali` partiel).
         let restarted = state(state_dir.path());
-        let (open, _) =
-            create(&restarted, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap();
+        let (open, _) = create(
+            &restarted,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap();
         assert_eq!(open.name, "MonVault");
         assert!(target.join(".dayali/config.json").is_file());
     }
@@ -816,7 +849,10 @@ mod tests {
         std::fs::write(target.join("temoins.txt"), b"a conserver").unwrap();
 
         discard_created_target(&target, false).unwrap();
-        assert!(target.is_dir(), "created=false ne doit pas supprimer le dossier");
+        assert!(
+            target.is_dir(),
+            "created=false ne doit pas supprimer le dossier"
+        );
         assert!(
             !target.join(".dayali").exists(),
             "created=false doit retirer le .dayali écrit par l'ouverture interrompue"
@@ -837,7 +873,13 @@ mod tests {
     #[test]
     fn created_vault_can_be_reopened_after_restart_without_rewrite() {
         let (state_dir, parent_dir, initial_state) = harness();
-        let (first, _) = create(&initial_state, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap();
+        let (first, _) = create(
+            &initial_state,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap();
         drop(initial_state);
 
         let target = parent_dir.path().join("MonVault");
@@ -872,12 +914,18 @@ mod tests {
             ".dayali/machines doit exister"
         );
         for module in ["calendar", "reminders", "journal", "projects", "quotes"] {
-            assert!(!vault_path.join(module).exists(), "dossier {module} créé à tort");
+            assert!(
+                !vault_path.join(module).exists(),
+                "dossier {module} créé à tort"
+            );
         }
         assert_eq!(open.name, "MonVaultChoisi");
         // Le dossier choisi EST le vault : pas de `<dossier>/<dossier>/`.
         assert!(!vault_path.join("MonVaultChoisi").exists());
-        assert_eq!(entries(parent_dir.path()), vec!["MonVaultChoisi".to_string()]);
+        assert_eq!(
+            entries(parent_dir.path()),
+            vec!["MonVaultChoisi".to_string()]
+        );
     }
 
     // --- Refus : aucun effet de bord disque -------------------------------
@@ -918,7 +966,13 @@ mod tests {
         let witness = target.join("temoins.txt");
         std::fs::write(&witness, "à conserver").unwrap();
 
-        let error = create(&state, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap_err();
+        let error = create(
+            &state,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::PreconditionFailed);
         assert!(
@@ -928,8 +982,11 @@ mod tests {
         );
         let details = error.details.clone().unwrap();
         assert_eq!(details["reason"], "not_empty");
-        let target_display =
-            display(&std::fs::canonicalize(parent_dir.path()).unwrap().join("MonVault"));
+        let target_display = display(
+            &std::fs::canonicalize(parent_dir.path())
+                .unwrap()
+                .join("MonVault"),
+        );
         assert_eq!(details["path"], target_display);
         assert_eq!(std::fs::read(&witness).unwrap(), "à conserver".as_bytes());
         assert_eq!(entries(&target), vec!["temoins.txt".to_string()]);
@@ -943,11 +1000,20 @@ mod tests {
         let target = parent_dir.path().join("MonVault");
         std::fs::write(&target, "fichier existant").unwrap();
 
-        let error = create(&state, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap_err();
+        let error = create(
+            &state,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::PreconditionFailed);
         assert_eq!(error.details.clone().unwrap()["reason"], "not_a_directory");
-        assert_eq!(std::fs::read(&target).unwrap(), "fichier existant".as_bytes());
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            "fichier existant".as_bytes()
+        );
         assert_eq!(entries(parent_dir.path()), vec!["MonVault".to_string()]);
     }
 
@@ -973,7 +1039,11 @@ mod tests {
 
         for parent in ["", "MonVault", "~/Dayali", "https://example.org/vault"] {
             let error = create(&state, parent, "MonVault", at()).unwrap_err();
-            assert_eq!(error.code, ErrorCode::SchemaInvalid, "parent accepté : {parent:?}");
+            assert_eq!(
+                error.code,
+                ErrorCode::SchemaInvalid,
+                "parent accepté : {parent:?}"
+            );
             assert_eq!(error.details.clone().unwrap()["path"], "/parentPath");
         }
         let error = create(&state, file_parent.to_str().unwrap(), "MonVault", at()).unwrap_err();
@@ -992,7 +1062,13 @@ mod tests {
         let target = parent_dir.path().join("MonVault");
         symlink(outside.path(), &target).unwrap();
 
-        let error = create(&state, parent_dir.path().to_str().unwrap(), "MonVault", at()).unwrap_err();
+        let error = create(
+            &state,
+            parent_dir.path().to_str().unwrap(),
+            "MonVault",
+            at(),
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::PathEscape);
         assert!(!outside.path().join(".dayali").exists());

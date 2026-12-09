@@ -9,9 +9,14 @@ use serde::{Deserialize, Serialize};
 use crate::error::DayaliError;
 use crate::models::common::{
     is_absolute_path, is_local_date, is_project_id, is_semver, is_sha256_hex, is_uuid, parse_iso,
-    SCHEMA_VERSION,
 };
 use crate::vault::paths;
+
+/// Version du schéma de `machines/<id>.json` (SPEC §8).
+///
+/// - 1 : version initiale ;
+/// - 2 : `localState` gagne `lastDayEndDate` et `lastDayEndedAt` (fin de journée faite).
+pub const MACHINE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,6 +120,11 @@ pub struct ReminderHistoryEntry {
 pub struct LocalState {
     pub last_day_start_date: Option<String>,
     pub last_day_started_at: Option<String>,
+    /// Journée logique dont la fin de journée (bilan du soir) a été faite sur cette machine.
+    #[serde(default)]
+    pub last_day_end_date: Option<String>,
+    #[serde(default)]
+    pub last_day_ended_at: Option<String>,
     pub late_night_shown_for: Option<String>,
     pub reminder_history: Vec<ReminderHistoryEntry>,
     pub home_image_folder: Option<String>,
@@ -126,6 +136,8 @@ impl LocalState {
         Self {
             last_day_start_date: None,
             last_day_started_at: None,
+            last_day_end_date: None,
+            last_day_ended_at: None,
             late_night_shown_for: None,
             reminder_history: Vec::new(),
             home_image_folder: None,
@@ -176,7 +188,7 @@ impl MachineFile {
         profile: &MachineProfile,
     ) -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: MACHINE_SCHEMA_VERSION,
             machine_id: machine_id.to_string(),
             name: profile.name.clone(),
             platform: profile.platform,
@@ -199,12 +211,12 @@ impl MachineFile {
     }
 
     pub fn validate(&self, expected_machine_id: &str) -> Result<(), DayaliError> {
-        if self.schema_version != SCHEMA_VERSION {
+        if self.schema_version != MACHINE_SCHEMA_VERSION {
             return Err(DayaliError::schema_invalid(
                 "/schemaVersion",
                 format!(
                     "schemaVersion {} inconnu : seul {} est supporté (aucune réécriture)",
-                    self.schema_version, SCHEMA_VERSION
+                    self.schema_version, MACHINE_SCHEMA_VERSION
                 ),
             ));
         }
@@ -375,6 +387,10 @@ impl MachineFile {
                 state.last_day_start_date.as_deref(),
             ),
             (
+                "/localState/lastDayEndDate",
+                state.last_day_end_date.as_deref(),
+            ),
+            (
                 "/localState/lateNightShownFor",
                 state.late_night_shown_for.as_deref(),
             ),
@@ -390,6 +406,7 @@ impl MachineFile {
         }
         for value in [
             state.last_day_started_at.as_deref(),
+            state.last_day_ended_at.as_deref(),
             state.last_full_scan_at.as_deref(),
         ]
         .into_iter()
@@ -483,11 +500,19 @@ mod tests {
         let machine = sample();
         machine.validate(&machine_id()).unwrap();
         let value = serde_json::to_value(&machine).unwrap();
-        assert_eq!(value["schemaVersion"], 1);
+        assert_eq!(value["schemaVersion"], 2);
         assert_eq!(value["platform"], "macos");
         assert_eq!(value["arch"], "arm64");
         assert_eq!(
             value["localState"]["lastDayStartDate"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            value["localState"]["lastDayEndDate"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            value["localState"]["lastDayEndedAt"],
             serde_json::Value::Null
         );
         assert_eq!(
@@ -501,25 +526,28 @@ mod tests {
     #[test]
     fn contract_rust_and_typescript_schema_align_on_reminder_history_and_camel_case() {
         let mut machine = sample();
-        machine.local_state.reminder_history.push(ReminderHistoryEntry {
-            id: "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
-            status: ReminderHistoryStatus::Pending,
-            reminder_id: "0199a1b2-4d5e-7f60-8a1b-2c3d4e5f6a7b".to_string(),
-            action: CarryOverAction::Replan,
-            source_day: "2026-10-25".to_string(),
-            logical_day: "2026-10-26".to_string(),
-            due_date: Some("2026-10-25".to_string()),
-            new_due_date: Some("2026-10-26".to_string()),
-            expected_hash: Some("a".repeat(64)),
-            created_at: "2026-10-25T06:48:00.000Z".to_string(),
-            resolved_at: None,
-        });
+        machine
+            .local_state
+            .reminder_history
+            .push(ReminderHistoryEntry {
+                id: "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
+                status: ReminderHistoryStatus::Pending,
+                reminder_id: "0199a1b2-4d5e-7f60-8a1b-2c3d4e5f6a7b".to_string(),
+                action: CarryOverAction::Replan,
+                source_day: "2026-10-25".to_string(),
+                logical_day: "2026-10-26".to_string(),
+                due_date: Some("2026-10-25".to_string()),
+                new_due_date: Some("2026-10-26".to_string()),
+                expected_hash: Some("a".repeat(64)),
+                created_at: "2026-10-25T06:48:00.000Z".to_string(),
+                resolved_at: None,
+            });
 
         machine.validate(&machine_id()).unwrap();
 
         let value = serde_json::to_value(&machine).unwrap();
         assert_eq!(value["machineId"], machine_id());
-        assert_eq!(value["schemaVersion"], 1);
+        assert_eq!(value["schemaVersion"], 2);
 
         let history = &value["localState"]["reminderHistory"];
         assert!(history.is_array());

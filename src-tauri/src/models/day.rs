@@ -15,6 +15,9 @@ pub struct DayState {
     pub day_start_hour: u32,
     pub started: bool,
     pub last_day_started_at: Option<String>,
+    /// La fin de journée (bilan du soir) de cette journée logique a été faite sur cette machine.
+    pub ended: bool,
+    pub last_day_ended_at: Option<String>,
     pub late_night_shown_for: Option<String>,
     /// Restes non traités : recalculés à la lecture, jamais persistés
     /// (PLAN §4.2, SPEC §6). Un rappel est un reste quand il est `open`, a une

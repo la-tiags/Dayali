@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { machineSchema } from "../schemas/generated/machine";
 
 const machine = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   machineId: "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
   name: "Test machine",
   platform: "macos",
@@ -14,6 +14,8 @@ const machine = {
   localState: {
     lastDayStartDate: null,
     lastDayStartedAt: null,
+    lastDayEndDate: null,
+    lastDayEndedAt: null,
     lateNightShownFor: null,
     reminderHistory: [],
     homeImageFolder: null,
@@ -22,6 +24,18 @@ const machine = {
 };
 
 describe("contrat E1/E2 machine", () => {
+  it("refuse un fichier machine encore au schéma v1 (il doit être migré avant lecture)", () => {
+    expect(machineSchema.safeParse({ ...machine, schemaVersion: 1 }).success).toBe(false);
+  });
+
+  it("exige les champs de fin de journée de la v2", () => {
+    const withoutEnd = structuredClone(machine) as typeof machine;
+    const state = withoutEnd.localState as Record<string, unknown>;
+    delete state.lastDayEndDate;
+    delete state.lastDayEndedAt;
+    expect(machineSchema.safeParse(withoutEnd).success).toBe(false);
+  });
+
   it("accepte reminderHistory et détecte le retour de carryOvers", () => {
     expect(machineSchema.safeParse(machine).success).toBe(true);
     const divergent = structuredClone(machine) as typeof machine & {

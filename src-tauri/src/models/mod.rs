@@ -13,9 +13,9 @@
 
 pub mod calendar;
 pub mod common;
-pub mod feed_notes;
 pub mod config;
 pub mod day;
+pub mod feed_notes;
 pub mod machine;
 pub mod machine_local;
 pub mod reminders;

@@ -9,11 +9,11 @@ pub mod feed_notes;
 pub mod feeds;
 pub mod home_photo_history;
 pub mod home_photos;
-pub mod quotes;
 pub mod ics;
 pub mod machine;
 pub mod migrations;
 pub mod paths;
+pub mod quotes;
 pub mod reminders;
 pub mod system_accent;
 pub mod vault;
@@ -52,10 +52,7 @@ pub fn parse_json<T: DeserializeOwned>(text: &str, label: &str) -> Result<T, Day
 }
 
 /// Parse une valeur JSON en erreur `E_SCHEMA_INVALID`.
-pub fn parse_json_value<T: DeserializeOwned>(
-    value: Value,
-    label: &str,
-) -> Result<T, DayaliError> {
+pub fn parse_json_value<T: DeserializeOwned>(value: Value, label: &str) -> Result<T, DayaliError> {
     serde_json::from_value::<T>(value).map_err(|error| {
         DayaliError::schema_invalid(
             &serde_json_path(&error),
