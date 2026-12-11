@@ -1,0 +1,69 @@
+name: DayaliCompagnon (GitHub Pages)
+
+# Déploiement de la PWA companion/ sur GitHub Pages.
+#
+# VOLONTAIREMENT en déclenchement manuel uniquement (workflow_dispatch) :
+# l'activation de GitHub Pages est le clic de Tiago (Settings → Pages →
+# Source : GitHub Actions), puis lancement manuel de ce workflow.
+# Rien ne se déploie tout seul sur push tant que le gel E2E n'est pas levé
+# (voir docs/DAYALI-COMPAGNON.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build et déploiement PWA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # La clé publishable est publique par conception (elle identifie le
+      # projet, RLS protège les données, le contenu est chiffré E2E).
+      # Les variables de dépôt (Settings → Secrets and variables → Actions →
+      # Variables) priment si elles sont définies.
+      - name: Build companion
+        env:
+          VITE_BASE_PATH: /Dayali/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nsorufubursdiuwvwcbd.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_EIZQpwzs4h3ydtre3G0sNw_FslbAaKu' }}
+        run: |
+          pnpm --filter dayali-companion build
+          # Repli SPA : GitHub Pages sert 404.html pour les chemins inconnus.
+          cp companion/dist/index.html companion/dist/404.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: companion/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
