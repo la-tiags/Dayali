@@ -304,9 +304,81 @@ body {
   margin: 0;
 }
 
-.readonly-note {
-  color: var(--color-text-faint);
-  font-size: 13px;
+.create-form {
+  margin-top: 16px;
+}
+
+.create-form .field-hint {
+  margin: 10px 0 0;
   text-align: center;
-  margin-top: 24px;
+}
+
+.action-error {
+  margin-top: 16px;
+}
+
+.button-danger {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+}
+
+.reminder-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.reminder-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -6px 0 -6px -10px;
+  cursor: pointer;
+  flex: none;
+}
+
+.reminder-check input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.reminder-main {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.reminder-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.reminder-actions .button {
+  flex: 1;
+  min-height: 44px;
+}
+
+.reminder-actions .button-ghost {
+  border-color: var(--color-border);
+}
+
+.reminder-edit,
+.reminder-confirm {
+  margin-top: 12px;
+}
+
+.reminder-confirm p {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  margin: 0 0 4px;
 }

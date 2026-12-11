@@ -1,8 +1,11 @@
 # DayaliCompagnon — conception de la synchronisation Supabase
 
 **Statut :** tranche 1 terminée et poussée sur `main` (`4235d3d`) ; phase 2
-tranche 1 en cours (PWA `companion/` + chiffrement de bout en bout dès
-l'inscription, voir §12). **Gel en vigueur** (décision Tiago, 2026-12-11) :
+tranche 1 terminée et en ligne (PWA `companion/` + chiffrement de bout en
+bout dès l'inscription, GitHub Pages) ; phase 2 tranche 2 terminée
+localement (vecteurs de test inter-langages + écriture PWA, voir §12.7),
+push et redéploiement Pages en attente de l'accord de Tiago. **Gel en
+vigueur** (décision Tiago, 2026-12-11) :
 aucun vrai vault lié, aucun utilisateur invité tant que le bureau ne chiffre
 pas lui aussi — tests avec des utilisateurs jetables uniquement.
 **Références :** audit du 2026-12-08 (`~/workspace/dayali-audit-2026-12-08.md`,
@@ -487,7 +490,7 @@ un détail de configuration, c'est une partie du produit.
 |---|---|---|
 | **0** | Trous de l'audit (journal, listes, `dayStartHour`) | Claude, en cours |
 | **1** | Cette tranche : migration SQL, liaison liée au vault, session dans le trousseau du système, moteur Rust rappels (push/pull, conflits, suppressions douces), IPC + Réglages (lier / délier / synchroniser maintenant), tests | En cours |
-| **2** | PWA mobile en lecture (jour, tâches, agenda), puis écriture tâches (cocher, créer, renommer) ; moteur agenda côté bureau (passerelle ICS → `agenda_events`, application des éditions mobiles) ; synchro des définitions de listes ; colonne `notes` ; connexion bureau par fenêtre navigateur (magic link / OAuth) | Tranche 1 en cours : scaffold PWA + auth + E2E dès l'inscription + lecture des rappels (§12). Écriture, agenda, listes, notes : tranches suivantes |
+| **2** | PWA mobile en lecture (jour, tâches, agenda), puis écriture tâches (cocher, créer, renommer) ; moteur agenda côté bureau (passerelle ICS → `agenda_events`, application des éditions mobiles) ; synchro des définitions de listes ; colonne `notes` ; connexion bureau par fenêtre navigateur (magic link / OAuth) | Tranche 1 faite et en ligne : PWA + auth + E2E dès l'inscription + lecture des rappels (§12). Tranche 2 faite localement : vecteurs inter-langages + écriture PWA (§12.7). Agenda, listes, notes : tranches suivantes |
 | **3** | Notifications push web (Edge Function + web-push), cache hors ligne PWA, synchro automatique (à l'ouverture du vault, puis périodique — sans jamais bloquer l'ouverture en cas d'erreur réseau), bouton « Supprimer mon compte » côté PWA | À faire |
 
 La synchro **manuelle** est volontaire en tranche 1 : une synchro automatique
@@ -621,8 +624,8 @@ aucun utilisateur invité, tests avec des utilisateurs jetables.
   donnée utilisateur en cache, requêtes Supabase jamais interceptées.
 - Auth email + mot de passe (`supabase-js` épinglé, session persistée,
   déconnexion). Magic link et Google : hors périmètre de cette tranche.
-- Lecture des rappels, titres déchiffrés côté client, tri local. **Pas
-  d'écriture PWA** dans cette tranche (création, « marquer fait » ensuite).
+- Lecture des rappels, titres déchiffrés côté client, tri local. Écriture
+  (créer, cocher, renommer, supprimer) ajoutée en tranche 2 (§12.7).
 - Configuration par variables d'environnement (`VITE_SUPABASE_URL`,
   `VITE_SUPABASE_PUBLISHABLE_KEY`, `.env.example` versionné — clé
   publishable publique par conception). Workflow GitHub Pages
@@ -707,7 +710,9 @@ accepté. Nettoyage complet, tables revenues à vide.
 
 Le moteur de synchro bureau écrit encore les titres **en clair** et ne sait
 ni chiffrer ni déchiffrer. Avant de lier un vrai vault ou d'inviter un
-utilisateur, le bureau devra, dans le même format `e1.…` et les mêmes AAD :
+utilisateur, le bureau devra, dans le même format `e1.…` et les mêmes AAD —
+et en reproduisant à l'octet près les vecteurs de
+`companion/test-vectors/e2e-v1.json` (§12.7) :
 
 1. déverrouiller la clé de données (phrase de passe à la liaison ou à
    l'ouverture, clé gardée en mémoire / trousseau — à concevoir) ;
@@ -732,3 +737,74 @@ des rappels de test chiffrés insérés à la main, rien de réel ne transite.
 - Plafond anti-abus sur la longueur des titres stockés (voir §12.3).
 - Cache appareil de la clé pour le service worker (phase 3, push) :
   compromis sécurité/confort à documenter le moment venu.
+
+### 12.7 Phase 2 tranche 2 — vecteurs inter-langages + écriture PWA
+
+**Vecteurs de test (le contrat figé avant l'implémentation Rust).**
+`companion/test-vectors/e2e-v1.json` contient des entrées fixes (clé de
+données, phrase de passe, sels, IV, entropie de secours, paramètres Argon2
+de production) et les sorties attendues : octets de la phrase de passe
+normalisée NFKC, sorties Argon2id des deux enveloppes, phrase de secours
+BIP39 française, enregistrement `user_keys` complet, titres chiffrés pour
+les deux AAD de contenu (`reminder-title`, `agenda-title`). Les vecteurs
+sont générés par `companion/scripts/generate-test-vectors.mjs`, une
+réimplémentation indépendante depuis cette spécification (node:crypto +
+hash-wasm + @scure/bip39, sans importer le code PWA) ; le test
+`companion/src/lib/crypto.vectors.test.ts` vérifie que la PWA (WebCrypto)
+les reproduit à l'octet près. **Toute future implémentation — bureau Rust
+en premier — doit passer ces vecteurs avant de toucher à de vraies
+données.** Ne régénérer les vecteurs que lors d'un changement de version
+de format (`e2.…`) : les modifier à format constant casserait le contrat
+avec les données déjà stockées. Les points d'injection déterministes de
+`crypto.ts` (sels/IV optionnels, longueurs validées) n'existent que pour
+ces tests ; en production, sels et IV sont toujours aléatoires.
+
+**Écriture PWA.** Créer (titre + échéance optionnelle), cocher/décocher,
+renommer, supprimer, dans `companion/src/lib/reminders.ts` et
+`features/RemindersList.tsx`. Titre toujours chiffré à l'écriture (format
+`e1.`, borne métier 200 caractères en clair avant chiffrement) ; renommer
+une ligne héritée en clair la fait passer en chiffré (le badge « non
+chiffré » disparaît). Suppression douce (`deleted_at`), jamais de DELETE
+physique. Chaque écriture attend la confirmation du serveur et vérifie
+qu'exactement une ligne a changé — un UPDATE bloqué par RLS renvoie 0
+ligne en silence, ce contrôle transforme la perte silencieuse en erreur
+visible ; en cas d'échec, l'affichage et la saisie ne bougent pas. Clé de
+données en mémoire seulement : aucune écriture possible verrouillé.
+Aucune migration nécessaire : les politiques RLS de 0001 couvrent déjà
+INSERT/UPDATE propres, et 0002 a supprimé les contraintes de longueur.
+
+**Conventions d'écriture (utilisateur web-only).**
+
+- **`vault_id`** : UUIDv5 (RFC 4122, SHA-1) du `user_id` dans l'espace de
+  noms fixe `99922975-4742-48f4-8945-fbdafbd86598` — le « vault web » de
+  l'utilisateur. Déterministe : stable sur tous les appareils sans rien
+  stocker (un UUID aléatoire en localStorage changerait par appareil et
+  fragmenterait les lignes). Distinct de tout vrai `vaultId` bureau
+  (UUIDv7 aléatoire). Le moteur bureau ne filtre pas par `vault_id` au
+  pull (il tire toutes les lignes de l'utilisateur, §5.2) : un rappel créé
+  sur le web entre donc dans le vault lié, et le bureau réécrira son
+  propre `vault_id` au prochain push modifié de cette ligne — adoption
+  silencieuse, sans perte. Si un jour la PWA doit distinguer les vaults,
+  le vault web reste identifiable par cette dérivation.
+- **`list_id`** : `0199a1b2-7ff0-7a01-8a01-000000000001`, la liste par
+  défaut « À faire » dont l'identifiant est une constante stable côté
+  bureau (`DEFAULT_LIST_ID`, `src-tauri/src/services/reminders.rs`), créée
+  paresseusement par `list_defs`. Le rappel web y atterrit sans passer par
+  le repli « liste inconnue » du pull (§5.2). Toute autre valeur
+  déclencherait ce repli + un avertissement à chaque premier pull.
+- **`sort_key`** : `NULL`, comme les rappels créés au bureau
+  (`RemindersScreen.tsx` crée avec `sortKey: null`). Le tri effectif
+  bureau retombe alors sur l'échéance puis la date de création
+  (`effectiveSortKey`, `src/lib/reminders.ts`) : rien à casser. Inventer
+  une clé LexoRank côté PWA sans connaître les voisines risquerait au
+  contraire de figer le rappel à une place arbitraire.
+- **`id`** : UUIDv4 (`crypto.randomUUID()`), accepté tel quel par le
+  bureau (fichier `reminders/<id>.json`).
+
+**Vérification (2026-12-11, local, rien poussé ni écrit dans Supabase).**
+`pnpm verify:companion` : 26 tests verts (10 crypto existants + 8 vecteurs
++ 8 écriture/conventions sur faux client Supabase), typecheck propre,
+build OK (520,57 ko, gzip 156,21 ko). `pnpm lint` : 174 fichiers, propre.
+Bureau non touché (hors ce document) ; Rust inchangé. Reste : push sur
+`main` avec l'accord de Tiago, puis redéploiement Pages par le workflow
+manuel, puis test d'inscription + écriture avec un compte jetable.

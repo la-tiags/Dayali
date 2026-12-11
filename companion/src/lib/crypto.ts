@@ -26,6 +26,11 @@
  * Données associées (AAD) : chaque usage a son étiquette, pour qu'une
  * enveloppe ne puisse pas être rejouée comme un titre ou inversement.
  *
+ * Contrat inter-langages : companion/test-vectors/e2e-v1.json fige des
+ * entrées/sorties déterministes de ce format. Toute autre implémentation
+ * (bureau Rust) doit reproduire ces vecteurs à l'octet près avant de toucher
+ * à de vraies données (voir docs/DAYALI-COMPAGNON.md §12).
+ *
  * Choix d'implémentation : hash-wasm plutôt que libsodium-wrappers — bundle
  * bien plus léger (Argon2 seul, tree-shaké, au lieu de toute la libsodium),
  * et AES-GCM vient de WebCrypto natif. @scure/bip39 pour la phrase de
@@ -33,7 +38,12 @@
  * recopie avant même la dérivation).
  */
 
-import { generateMnemonic, mnemonicToEntropy, validateMnemonic } from "@scure/bip39";
+import {
+  entropyToMnemonic,
+  generateMnemonic,
+  mnemonicToEntropy,
+  validateMnemonic,
+} from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/french.js";
 import { argon2id } from "hash-wasm";
 
@@ -123,8 +133,11 @@ async function encryptBytes(
   keyBytes: Uint8Array,
   plaintext: Uint8Array,
   aad: string,
+  iv: Uint8Array = crypto.getRandomValues(new Uint8Array(IV_LENGTH)),
 ): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
+  if (iv.length !== IV_LENGTH) {
+    throw new Error(`IV invalide : ${IV_LENGTH} octets attendus.`);
+  }
   const key = await importAesKey(keyBytes);
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv: iv as BufferSource, additionalData: textEncoder.encode(aad) },
@@ -174,7 +187,13 @@ export function isEncrypted(stored: string): boolean {
 // Dérivation Argon2id
 // ---------------------------------------------------------------------------
 
-async function deriveKek(
+/**
+ * Dérivation Argon2id de la clé d'enveloppe. Exportée pour les vecteurs de
+ * test inter-langages (companion/test-vectors/e2e-v1.json) : toute autre
+ * implémentation (bureau Rust) doit reproduire la même sortie à entrées
+ * égales. Ne pas appeler directement depuis l'UI.
+ */
+export async function deriveKek(
   secret: Uint8Array,
   salt: Uint8Array,
   params: KdfParams,
@@ -194,9 +213,10 @@ async function deriveKek(
  * Normalisation de la phrase de passe avant dérivation : NFKC, pour qu'une
  * même phrase tapée avec des formes Unicode différentes (accents composés ou
  * décomposés selon le clavier) déverrouille toujours. Pas de trim : les
- * espaces font partie du secret choisi.
+ * espaces font partie du secret choisi. Exportée pour les vecteurs de test
+ * inter-langages (voir deriveKek).
  */
-function passphraseBytes(passphrase: string): Uint8Array {
+export function passphraseBytes(passphrase: string): Uint8Array {
   return textEncoder.encode(passphrase.normalize("NFKC"));
 }
 
@@ -210,6 +230,27 @@ export function generateDataKey(): Uint8Array<ArrayBuffer> {
 }
 
 /**
+ * Points d'injection déterministes, réservés aux vecteurs de test
+ * inter-langages (companion/test-vectors/e2e-v1.json). En production, ne
+ * jamais les fournir : sels et IV doivent être aléatoires, un IV réutilisé
+ * avec la même clé casse AES-GCM.
+ */
+export interface DeterministicOptions {
+  passphraseSalt?: Uint8Array;
+  recoverySalt?: Uint8Array;
+  passphraseIv?: Uint8Array;
+  recoveryIv?: Uint8Array;
+}
+
+function checkedSalt(salt: Uint8Array | undefined): Uint8Array {
+  if (salt === undefined) return crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
+  if (salt.length !== SALT_LENGTH) {
+    throw new Error(`Sel invalide : ${SALT_LENGTH} octets attendus.`);
+  }
+  return salt;
+}
+
+/**
  * Crée l'enregistrement de clés à stocker dans `user_keys` : la clé de
  * données enveloppée par la phrase de passe et par l'entropie de la phrase
  * de secours, chacune avec son sel.
@@ -219,16 +260,17 @@ export async function createKeyRecord(
   passphrase: string,
   recoveryEntropy: Uint8Array,
   params: KdfParams = DEFAULT_KDF_PARAMS,
+  deterministic: DeterministicOptions = {},
 ): Promise<KeyRecord> {
-  const passphraseSalt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
-  const recoverySalt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
+  const passphraseSalt = checkedSalt(deterministic.passphraseSalt);
+  const recoverySalt = checkedSalt(deterministic.recoverySalt);
   const [passphraseKek, recoveryKek] = await Promise.all([
     deriveKek(passphraseBytes(passphrase), passphraseSalt, params),
     deriveKek(recoveryEntropy, recoverySalt, params),
   ]);
   const [wrappedKeyPassphrase, wrappedKeyRecovery] = await Promise.all([
-    encryptBytes(passphraseKek, dataKey, AAD.wrapPassphrase),
-    encryptBytes(recoveryKek, dataKey, AAD.wrapRecovery),
+    encryptBytes(passphraseKek, dataKey, AAD.wrapPassphrase, deterministic.passphraseIv),
+    encryptBytes(recoveryKek, dataKey, AAD.wrapRecovery, deterministic.recoveryIv),
   ]);
   return {
     version: 1,
@@ -279,10 +321,16 @@ export async function rewrapWithPassphrase(
   record: KeyRecord,
   dataKey: Uint8Array,
   newPassphrase: string,
+  deterministic: Pick<DeterministicOptions, "passphraseSalt" | "passphraseIv"> = {},
 ): Promise<KeyRecord> {
-  const passphraseSalt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
+  const passphraseSalt = checkedSalt(deterministic.passphraseSalt);
   const kek = await deriveKek(passphraseBytes(newPassphrase), passphraseSalt, record.kdfParams);
-  const wrappedKeyPassphrase = await encryptBytes(kek, dataKey, AAD.wrapPassphrase);
+  const wrappedKeyPassphrase = await encryptBytes(
+    kek,
+    dataKey,
+    AAD.wrapPassphrase,
+    deterministic.passphraseIv,
+  );
   return {
     ...record,
     wrappedKeyPassphrase,
@@ -307,6 +355,16 @@ export function generateRecoveryPhrase(): RecoveryPhrase {
 }
 
 /**
+ * Phrase de secours correspondant à une entropie donnée (16 octets = 12
+ * mots). Exportée pour les vecteurs de test inter-langages : la liste de
+ * mots française et le checksum doivent donner exactement la même phrase
+ * dans toute implémentation.
+ */
+export function recoveryPhraseFromEntropy(entropy: Uint8Array): string {
+  return entropyToMnemonic(entropy, wordlist);
+}
+
+/**
  * Retrouve l'entropie d'une phrase de secours saisie par l'utilisateur.
  * Tolère casse et espaces multiples ; lève une erreur si un mot est inconnu
  * ou si le checksum BIP39 ne correspond pas (faute de recopie).
@@ -323,13 +381,18 @@ export function recoveryEntropyFromPhrase(phrase: string): Uint8Array {
 // Chiffrement de contenu (titres)
 // ---------------------------------------------------------------------------
 
-/** Chiffre un texte (titre) avec la clé de données. IV aléatoire à chaque appel. */
+/**
+ * Chiffre un texte (titre) avec la clé de données. IV aléatoire à chaque
+ * appel ; l'option `iv` n'existe que pour les vecteurs de test
+ * inter-langages (voir DeterministicOptions).
+ */
 export async function encryptText(
   dataKey: Uint8Array,
   plaintext: string,
   aad: string,
+  options: { iv?: Uint8Array } = {},
 ): Promise<string> {
-  return encryptBytes(dataKey, textEncoder.encode(plaintext), aad);
+  return encryptBytes(dataKey, textEncoder.encode(plaintext), aad, options.iv);
 }
 
 /** Déchiffre un texte stocké au format `e1.…`. Lève WrongSecretError si la clé ne convient pas. */

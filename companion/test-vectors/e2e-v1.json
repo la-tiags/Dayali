@@ -1,0 +1,57 @@
+{
+  "description": "Vecteurs de test déterministes du chiffrement E2E DayaliCompagnon, format e1. Données de test publiques et fixes — aucune vraie clé. Toute implémentation (PWA TypeScript, bureau Rust) doit reproduire chaque sortie à l'octet près. Spécification : docs/DAYALI-COMPAGNON.md §12. Générés par companion/scripts/generate-test-vectors.mjs (implémentation indépendante).",
+  "format": {
+    "storedValue": "e1. + base64url(iv 12 octets || ciphertext || étiquette GCM 16 octets)",
+    "cipher": "AES-256-GCM, AAD par usage (chaînes UTF-8 ci-dessous)",
+    "aad": {
+      "wrapPassphrase": "dayali-companion:wrap:passphrase:v1",
+      "wrapRecovery": "dayali-companion:wrap:recovery:v1",
+      "reminderTitle": "dayali-companion:reminder-title:v1",
+      "agendaTitle": "dayali-companion:agenda-title:v1"
+    },
+    "passphraseNormalization": "NFKC puis UTF-8, sans trim",
+    "recoveryDerivationInput": "entropie BIP39 brute (16 octets), pas la phrase"
+  },
+  "inputs": {
+    "dataKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "passphrase": "phrase de passe de test éè — vecteurs",
+    "passphraseSaltHex": "101112131415161718191a1b1c1d1e1f",
+    "passphraseIvHex": "303132333435363738393a3b",
+    "recoveryEntropyHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "recoverySaltHex": "202122232425262728292a2b2c2d2e2f",
+    "recoveryIvHex": "404142434445464748494a4b",
+    "kdfParams": {
+      "algo": "argon2id",
+      "memoryKiB": 65536,
+      "iterations": 3,
+      "parallelism": 1,
+      "hashLength": 32
+    },
+    "reminderTitle": "Réserver le train pour Noël 🎄 — départ 7 h 42",
+    "reminderIvHex": "505152535455565758595a5b",
+    "agendaTitle": "Rendez-vous dentiste — contrôle annuel",
+    "agendaIvHex": "606162636465666768696a6b"
+  },
+  "expected": {
+    "passphraseBytesHex": "706872617365206465207061737365206465207465737420c3a9c3a820e28094207665637465757273",
+    "kekPassphraseHex": "5e3da0c6cc29fd7882fb0f4a2021e95a3eea0d8c1708d69a539d346740b2a409",
+    "kekRecoveryHex": "9b34c4fd9035e6601c956bcd1f12c7545a762689ba5a1a8c48a66b5d141f5754",
+    "recoveryPhrase": "murmure anatomie observer dopamine esquiver enfance nation coincer omettre ferveur fragile exact",
+    "keyRecord": {
+      "version": 1,
+      "wrappedKeyPassphrase": "e1.MDEyMzQ1Njc4OTo7lNIy5oWJTHNPwFYSEeNhQ7yQW-tGhhVX1XQTWUTedOQkxLi_jBfl_ypX-SMsKzei",
+      "passphraseSalt": "EBESExQVFhcYGRobHB0eHw",
+      "wrappedKeyRecovery": "e1.QEFCQ0RFRkdISUpLRdlHHhM5m35OVfAqKnw3qKXqYj431JM0Kj7FryvcOzmGgcE6Uy9aqp3phI50GbVt",
+      "recoverySalt": "ICEiIyQlJicoKSorLC0uLw",
+      "kdfParams": {
+        "algo": "argon2id",
+        "memoryKiB": 65536,
+        "iterations": 3,
+        "parallelism": 1,
+        "hashLength": 32
+      }
+    },
+    "reminderTitleStored": "e1.UFFSU1RVVldYWVpbwOSfB4Eiz4MullEA7ZXxtIpB3ZtNBOgCauYjcJxgZevfa6o_67Kz0Kpzlf-n9tng8UNWLRiE6Hn96ilcTaVF3R8zTyP0",
+    "agendaTitleStored": "e1.YGFiY2RlZmdoaWpruL71Md46rhkTY4oLFuivN08G_eykhrJNg8LvAgiANLze_BiZymVgw1c1n0Ed2CvtAJm1xprOcmi6"
+  }
+}
