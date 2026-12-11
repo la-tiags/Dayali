@@ -18,6 +18,7 @@ Contrat **persisté** du vault : JSON Schema **draft 2020-12**. Les agents `fron
 | `journal.schema.json` | front-matter de `journal/<YYYY-MM-DD>--<machineId8>.md` | `examples/journal.frontmatter.json`, `examples/journal-2026-10-26--2e3f4a5b.md` |
 | `quotes.schema.json` | `quotes/custom.json` | `examples/quotes.json` |
 | `calendar-event.schema.json` | modèle interne / IPC (persisté en `.ics`) | `examples/calendar-event.json`, `examples/calendar-event.ics` |
+| `sync.schema.json` | `.dayali/sync.json` (liaison DayaliCompagnon, liée au vault) | `examples/sync.json` |
 
 Les fichiers `.frontmatter.json` sont la version JSON du front-matter YAML des fichiers `.md` correspondants (les deux valident le même schéma).
 

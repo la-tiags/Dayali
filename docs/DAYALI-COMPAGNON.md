@@ -1,0 +1,593 @@
+# DayaliCompagnon — conception de la synchronisation Supabase
+
+**Statut :** tranche 1 en cours (rappels, moteur Rust + liaison vault + Réglages).
+**Références :** audit du 2026-12-08 (`~/workspace/dayali-audit-2026-12-08.md`,
+commit `f5f2fc8`) ; état actuel du dépôt : `HEAD 182c01a` (5 commits de Claude
+depuis l'audit, voir §1).
+
+---
+
+## 1. Contexte et décisions (Tiago, 2026-12-11)
+
+### 1.1 Décisions
+
+1. **Opt-in strict.** La synchronisation Supabase est une fonctionnalité
+   optionnelle. Sans elle, Dayali reste 100 % local-first : vault, pas de
+   serveur, pas de compte. Aucun code réseau n'est exécuté tant qu'aucun vault
+   n'est lié, et un vault non lié ne sait même pas que Supabase existe.
+2. **La liaison est liée au vault, pas à la machine.** Les informations de
+   liaison vivent dans le vault lui-même (`.dayali/sync.json`). Quand le vault
+   est ouvert depuis un autre PC, ce PC-là aussi contacte la base et applique
+   les modifications. Conséquence assumée : le vault stocke l'identifiant
+   utilisateur, pas le jeton — sur l'autre machine, l'utilisateur se
+   reconnecte (voir §3.3).
+3. **Périmètre tranche 1 : rappels et agenda.** Les fichiers du vault
+   (journal, notes, photos, projets…) sont hors périmètre pour le moment.
+   Seules les données structurées — rappels, puis événements d'agenda — sont
+   synchronisées.
+4. **Le bureau est la passerelle ICS.** Le mobile ne parse pas d'ICS. Le
+   bureau, qui parse déjà les flux en Rust (`services/feed_ics.rs`, ~1 100
+   lignes), pousse les occurrences normalisées dans Supabase ; le mobile ne
+   fait que les lire (phase 2).
+5. **Notifications push : plus tard.** À essayer en phase 3 (web-push via Edge
+   Function). Pas d'app iOS native : les 99 €/an Apple Developer sont refusés.
+6. **Les trous de l'audit sont traités par Claude** (journal, gestion des
+   listes, `dayStartHour`). La tranche 1 ne refait pas ce travail et s'appuie
+   sur l'état actuel du code.
+7. **DayaliCompagnon aura de vrais utilisateurs, pas seulement Tiago.**
+   L'authentification des utilisateurs finaux fait partie de la conception :
+   chaque utilisateur crée un compte via Supabase Auth, l'app utilise son JWT
+   de session pour chaque requête, et RLS isole les données de chaque
+   utilisateur (voir §6). La clé `anon` est publique par conception ; la clé
+   `service_role` ne doit jamais se retrouver dans une app cliente ni dans
+   le dépôt.
+
+### 1.2 Ce que Claude a changé depuis l'audit (état des lieux, 2026-12-11)
+
+- `docs/` existe maintenant : schémas JSON canoniques versionnés + exemples
+  (`b5e87e9`, `c02a24d`). Le point 5 de l'audit est réglé.
+- Config **v3**, machine **v2** (`c02a24d`) ; `dayStartHour` est exposé dans
+  Réglages (`NotificationSettings.tsx`) — le point 3 est partiellement réglé.
+- `bootstrap.ts` (code mort) supprimé, commandes de fichiers asynchrones, CI
+  renforcée (`182c01a`) — le point 9 est partiellement réglé.
+- **Toujours tel que décrit par l'audit :**
+  - le journal n'existe pas ; la note de fin de journée reste en
+    `localStorage` (`dayali:e3-draft:…`) — point 1 ouvert ;
+  - la gestion des listes n'est pas exposée dans l'UI (le service
+    `list_save` / `list_delete` existe, le store `saveReminderList` ne passe
+    toujours pas `expected`, aucune UI renommer / recolorer / supprimer une
+    liste) — point 2 ouvert côté UI ;
+  - la section `sync` de `config.json` (`SyncSettings`) est toujours
+    décorative : validée, jamais implémentée — point 4 ouvert. **La synchro
+    Compagnon n'utilise pas cette section** (voir §3) : elle a son propre
+    fichier `.dayali/sync.json`, pour ne pas mélanger un réglage fantôme et
+    une fonctionnalité réelle.
+- **Socle réutilisé par la tranche 1 :** un fichier par rappel
+  (`reminders/<id>.json`), préconditions par hash SHA-256, copies
+  `.conflict-*` en cas de refus, suppression = déplacement en corbeille,
+  écritures atomiques (fsync + rename), `reqwest` 0.13 déjà présent dans
+  `Cargo.toml` (aucune nouvelle dépendance HTTP), codes d'erreur `E_NETWORK`,
+  `E_UNAUTHORIZED`, `E_RATE_LIMITED` déjà définis.
+
+---
+
+## 2. Architecture d'ensemble
+
+```
+┌────────────────────────────┐        Supabase (PostgREST + GoTrue)
+│  Dayali bureau (Tauri)     │        ┌──────────────────────────┐
+│  vault/                    │◄──────►│ reminders                │
+│    reminders/<id>.json     │  REST  │ agenda_events            │
+│    calendar/<id>.ics       │  + JWT │ RLS : auth.uid()=user_id │
+│    .dayali/sync.json  ◄────┘        └──────────┬───────────────┘
+│    (liaison liée au vault)                      │ REST + JWT
+└────────────────────────────┘        ┌──────────▼───────────────┐
+                                      │  DayaliCompagnon (PWA)   │
+                                      │  lecture (ph. 1), puis   │
+                                      │  écriture (ph. 2)        │
+                                      └──────────────────────────┘
+```
+
+- **Une seule source de coordination : Supabase.** Le vault reste la source de
+  vérité locale ; la base est le point de rendez-vous entre appareils.
+- **Le moteur de synchro vit en Rust** (`services/sync.rs`), dans le bureau.
+  Il ne parle qu'à deux choses : les fichiers du vault (via les services
+  existants) et un `RemoteStore` abstrait derrière un trait (testable sans
+  réseau). L'implémentation concrète (`SupabaseRemote`) parle à PostgREST et
+  GoTrue avec `reqwest`, sans SDK.
+- **La PWA ne parle qu'à Supabase** (client `supabase-js`, phase 2). Elle ne
+  connaît pas le vault.
+
+---
+
+## 3. Liaison liée au vault
+
+### 3.1 Fichier `.dayali/sync.json`
+
+Modèle `SyncBinding` (`src-tauri/src/models/sync.rs`, schéma
+`docs/schemas/sync.schema.json`) :
+
+| Champ | Contenu |
+|---|---|
+| `schemaVersion` | `1` |
+| `linked` | `true` / `false` (délié = session du trousseau effacée, curseurs conservés) |
+| `supabaseUrl` | URL du projet, `https://<ref>.supabase.co` |
+| `anonKey` | clé `anon` (publishable) du projet — jamais la `service_role` |
+| `userId` | UUID Supabase Auth de l'utilisateur |
+| `vaultId` | UUIDv7 stable de ce vault, généré à la liaison |
+| `lastPushAt` / `lastPullAt` | curseurs `updated_at` (RFC 3339, `Z`) |
+| `knownRemoteIds` | ids distants connus au dernier échange (pour détecter les suppressions locales) |
+| `updatedAt` | dernière écriture du fichier |
+
+- Écriture atomique avec précondition (même discipline que `config.json`).
+- `vaultId` est recopié sur chaque ligne distante : deux vaults liés au même
+  compte restent distinguables, et un vault retrouvé après perte de son
+  `sync.json` ne se confond pas avec un autre.
+- **La session n'est pas dans ce fichier** (voir §3.3) : le vault stocke
+  l'identifiant utilisateur, pas le jeton. Sur une autre machine, le vault
+  est lié mais sans session locale — l'utilisateur s'y reconnecte.
+- **Délier n'efface pas les curseurs** : une re-liaison reprend là où la
+  synchro s'était arrêtée au lieu de tout re-pousser / re-tirer. La session
+  du trousseau, elle, est effacée à la déliaison.
+
+### 3.2 Commandes IPC
+
+| Commande | Entrée | Sortie |
+|---|---|---|
+| `sync_status` | — | `SyncStatus` (lié ?, url, userId, session présente sur cette machine ?, dernière synchro, compteurs) |
+| `sync_link` | `{ supabaseUrl, anonKey, email, password }` | `SyncStatus` |
+| `sync_unlink` | — | `SyncStatus` |
+| `sync_now` | — | `SyncReport` (poussés, tirés, conflits, suppressions, avertissements) |
+
+`sync_link` refuse de lier un vault déjà lié **sur cette machine** (session
+présente au trousseau : délier d'abord) ; un vault lié mais sans session
+locale accepte une reconnexion — mêmes URL/clé ou nouvelles, curseurs et
+`vaultId` conservés. `sync_link` refuse une clé `service_role` (le rôle est
+lu dans le payload JWT, sans vérifier la signature : une `service_role` ne
+doit jamais être stockée dans le vault).
+L'authentification utilise le **password grant GoTrue**
+(`POST {url}/auth/v1/token?grant_type=password`) : pas de redirection
+navigateur à gérer côté bureau. Le mot de passe n'est jamais stocké : les
+jetons retournés vont dans le trousseau du système (§3.3). Le refresh utilise
+`grant_type=refresh_token`. Le magic link et OAuth Google restent possibles
+côté PWA (voir §6) ; le bureau pourra ensuite accepter une session obtenue
+dans le navigateur (phase 2, pont par collage de session).
+
+### 3.3 Où vit la session, et les limites de ce stockage — à lire avant de lier
+
+- **La session (jeton d'accès + jeton de refresh) vit dans le trousseau du
+  système d'exploitation de la machine** : Keychain sur macOS, Credential
+  Manager sur Windows, Secret Service (libsecret) sur Linux — via la crate
+  `keyring`, service `dayali-compagnon`, compte = `vaultId`. Elle n'est
+  **jamais** écrite dans `.dayali/sync.json` ni ailleurs dans le vault.
+- **Conséquence voulue : sur une autre machine, le vault est lié mais sans
+  session.** L'utilisateur doit s'y reconnecter (email + mot de passe) ; le
+  vault stocke l'identifiant utilisateur, pas le jeton. Le statut affiché
+  dans Réglages distingue les deux cas : « lié, session présente sur cette
+  machine » vs « lié, reconnectez-vous sur cette machine ».
+- **Conséquence de sécurité :** une copie du vault seule ne donne pas accès
+  à la base (il manque la session), et une session volée sur une machine ne
+  donne accès qu'aux lignes de cet utilisateur (RLS, §6). Le jeton reste
+  révocable côté Supabase (changement de mot de passe, déconnexion des
+  sessions).
+- **Délier efface la session du trousseau** (et la liaison du fichier), mais
+  **ne révoque pas la session côté serveur** : pour révoquer, changer le mot
+  de passe ou déconnecter les sessions depuis le tableau de bord Supabase.
+- Le dépôt stocke déjà des secrets en clair (audit point 6 : URL de flux
+  privés dans `feeds.json`, hors vault). La tranche 1 **n'aggrave pas** ce
+  stockage : la session est le premier secret du projet à aller dans le
+  trousseau, et les flux privés restent le seul cas en clair — à migrer
+  ensuite vers le trousseau, pas l'inverse.
+
+---
+
+## 4. Tables Supabase
+
+Migration : `supabase/migrations/0001_companion.sql` (Postgres standard,
+compatible Supabase, sans secret).
+
+### 4.1 `reminders`
+
+| Colonne | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | = `Reminder.id` du vault |
+| `user_id` | `uuid` NOT NULL | `auth.uid()`, RLS |
+| `vault_id` | `uuid` NOT NULL | `SyncBinding.vaultId` |
+| `title` | `text` NOT NULL | ≤ 200 caractères (même borne que le vault) |
+| `done` | `boolean` NOT NULL DEFAULT `false` | `status = done` |
+| `due_at` | `timestamptz` NULL | instant d'échéance, ou NULL |
+| `list_id` | `uuid` NOT NULL | `Reminder.listId` (la **définition** de liste n'est pas synchronisée en tranche 1) |
+| `sort_key` | `text` NULL | tri LexoRank, tel quel |
+| `updated_at` | `timestamptz` NOT NULL DEFAULT `now()` | mis à jour par trigger `BEFORE UPDATE` |
+| `deleted_at` | `timestamptz` NULL | suppression douce, jamais de `DELETE` physique |
+
+Index : `(user_id, updated_at)`, `(user_id, vault_id)`.
+
+### 4.2 `agenda_events`
+
+| Colonne | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | `LocalCalendarEvent.id` ou UID de série pour une occurrence de flux |
+| `user_id` | `uuid` NOT NULL | RLS |
+| `vault_id` | `uuid` NOT NULL | |
+| `title` | `text` NOT NULL | |
+| `start_at` / `end_at` | `timestamptz` NOT NULL | instant de début / fin (exclusif) |
+| `source_feed` | `text` NULL | `NULL` = événement local, sinon id du flux d'origine |
+| `updated_at` / `deleted_at` | `timestamptz` | comme `reminders` |
+
+Index : `(user_id, updated_at)`, `(user_id, vault_id)`, `(user_id, start_at)`.
+
+La table `agenda_events` est **créée dès la tranche 1 pour préparer la
+suite**, mais le moteur de la tranche 1 ne la lit ni ne l'écrit (le moteur
+agenda arrive en phase 2, voir §8).
+
+### 4.3 RLS (indispensable, pas optionnel)
+
+`ENABLE ROW LEVEL SECURITY` sur les deux tables, avec pour chaque table les
+politiques `SELECT / INSERT / UPDATE / DELETE` limitées à
+`(select auth.uid()) = user_id` et au rôle `authenticated` (`TO
+authenticated`). Sans RLS, la clé `anon` exposerait toutes les lignes : la
+migration échoue si les politiques sont absentes (elles sont dans le même
+fichier, pas en option).
+
+Règles de sécurité appliquées (skill officiel Supabase v0.1.2, checklist
+§6 — à respecter pour chaque nouvelle table ou politique) :
+
+- **`TO authenticated` + prédicat de propriété, jamais l'un sans l'autre.**
+  `TO authenticated` seul ne restreint pas les lignes : c'est de
+  l'authentification sans autorisation (BOLA / IDOR). Le prédicat est écrit
+  `(select auth.uid()) = user_id` (sous-requête scalaire, forme canonique du
+  skill).
+- **UPDATE = USING + WITH CHECK avec le même prédicat.** Sans WITH CHECK, un
+  utilisateur peut réassigner le `user_id` d'une ligne à quelqu'un d'autre
+  (la ligne devient alors lisible par cet autre utilisateur).
+- **UPDATE exige SELECT.** Sans politique SELECT, les mises à jour ne
+  modifient silencieusement aucune ligne (PostgREST renvoie 0 ligne, sans
+  erreur).
+- **Jamais `auth.role()`** (déprécié ; casse silencieusement si les
+  connexions anonymes sont activées, car un utilisateur anonyme porte alors
+  le rôle `authenticated`) **ni `user_metadata`** (modifiable par
+  l'utilisateur) pour une décision d'autorisation ; `app_metadata`
+  seulement, si besoin.
+- **Aucune fonction SECURITY DEFINER, aucune vue.** Les vues contournent RLS
+  par défaut (Postgres ≥ 15 : `WITH (security_invoker = true)` si une vue
+  est ajoutée un jour). La seule fonction, `dayali_touch_updated_at()`, est
+  SECURITY INVOKER par défaut et ne fait que mettre `updated_at` à jour.
+- **RLS sur chaque table du schéma exposé** (`public`), avec des politiques
+  qui correspondent au vrai modèle d'accès — pas le même motif partout par
+  défaut. Ici le motif est le même sur les deux tables parce que le modèle
+  d'accès est le même (propriétaire uniquement) ; si une table future a un
+  autre modèle (ex. lecture partagée), ses politiques doivent le refléter.
+- **Vérification obligatoire après chaque changement de schéma** (voir
+  ci-dessous) **et `get_advisors` via le MCP.** Un correctif sans
+  vérification est incomplet.
+
+#### Vérification RLS (requêtes de test, à rejouer après chaque changement)
+
+Avec deux comptes de test A et B (créés via GoTrue, JWT réels) :
+
+1. A insère un rappel avec `user_id = A` → accepté (201).
+2. A insère un rappel avec `user_id = B` → refusé (WITH CHECK).
+3. A lit ses rappels → il voit sa ligne.
+4. B lit les rappels → vide (il ne voit pas la ligne de A).
+5. A met à jour sa ligne en posant `user_id = B` → refusé (WITH CHECK).
+6. B met à jour la ligne de A → 0 ligne modifiée (USING).
+7. Sans JWT (clé `anon` seule) → vide.
+8. B supprime la ligne de A → 0 ligne supprimée (USING).
+
+Vérification du 2026-12-11 (migration 0001 appliquée au projet Dayali,
+`nsorufubursdiuwvwcbd`, base vide avant application) : les 8 cas passent au
+niveau SQL (rôle `authenticated` + JWT simulé via `request.jwt.claims`, deux
+utilisateurs de test créés dans `auth.users` puis supprimés ; base revenue à
+0 ligne, 0 utilisateur de test). Même résultat sur `agenda_events`
+(insert propre accepté, lecture par l'autre vide, réassignation de
+`user_id` refusée 42501). `get_advisors` sécurité : 1 alerte WARN
+(`function_search_path_mutable` sur `dayali_touch_updated_at`) corrigée
+(`SET search_path = ''` dans la migration et sur le projet), puis 0 alerte.
+`get_advisors` performance : seulement des INFO « index inutilisé » sur les
+3 index, attendus sur des tables vides (les index servent les requêtes de
+synchro `user_id, updated_at`). Privilèges Data API vérifiés : `authenticated`
+a SELECT/INSERT/UPDATE/DELETE sur les deux tables, `anon` a SELECT mais
+aucune politique — donc 0 ligne sans JWT.
+
+Limite de cette vérification : le niveau REST (PostgREST avec JWT réels)
+n'a pas pu être testé, faute de clé `anon` accessible — `get_publishable_keys`
+(MCP) et `GET /v1/projects/{ref}/api-keys` (API de gestion) sont refusés
+(403, scopes manquants : `api_gateway_keys_read`). À refaire avec la clé
+`anon` copiée depuis le tableau de bord (Settings → API) ou après
+ré-autorisation des connexions avec le scope manquant.
+
+---
+
+## 5. Protocole de synchronisation
+
+Un échange `sync_now` fait **push puis pull**, dans cet ordre, et met à jour
+les curseurs seulement sur ce qui a réussi.
+
+### 5.1 Push (local → distant)
+
+1. Lecture tolérante des rappels (`list_tolerant` : un fichier illisible est
+   signalé, jamais bloquant).
+2. Seuls les rappels `open` / `done` sont poussés, avec
+   `updated_at > lastPushAt` (fenêtre de recouvrement de 5 min, voir §5.4).
+   Les rappels `cancelled` / `abandoned` ne sont pas poussés tels quels :
+   s'ils étaient connus à distance, ils sont marqués `deleted_at` (le fichier
+   local garde son vrai statut ; le mobile ne voit plus qu'un rappel
+   disparu, ce qui est le comportement attendu).
+3. Suppressions locales : tout id de `knownRemoteIds` absent des fichiers
+   locaux est marqué `deleted_at` à distance.
+4. Upsert PostgREST (`POST …/reminders?on_conflict=id`,
+   `Prefer: resolution=merge-duplicates`).
+5. `lastPushAt` = max des `updated_at` poussés ; `knownRemoteIds` = union des
+   ids vus.
+
+### 5.2 Pull (distant → local)
+
+1. `GET …/reminders?user_id=eq.…&updated_at=gt.<curseur - 5 min>` ordonné
+   par `updated_at`.
+2. Pour chaque ligne, comparaison des `updated_at` (instants, jamais des
+   chaînes) :
+   - `deleted_at` renseigné → suppression locale (déplacement en corbeille
+     via le service existant, précondition = hash courant) si le local n'est
+     pas plus récent ; sinon conflit (le local est repoussé, voir §5.3).
+   - pas de fichier local → création via `save(expected=None)`. Si la
+     `list_id` distante n'existe pas localement, repli sur la liste par
+     défaut « À faire » (créée paresseusement par `list_defs`) + avertissement
+     dans le rapport. La **définition** des listes n'est pas synchronisée en
+     tranche 1.
+   - fichier local existant et distant plus récent → `save` avec
+     `expected = hash` courant. Si le hash a changé entre-temps (course),
+     `save` refuse et écrit une copie `.conflict-*` : le conflit est
+     consigné dans le rapport, rien n'est perdu.
+   - local plus récent ou égal → ignoré (le push qui suit le remettra
+     d'aplomb).
+3. `lastPullAt` = max des `updated_at` traités ; `knownRemoteIds` mis à jour
+   avec les ids vus.
+
+### 5.3 Conflits : réutiliser, ne pas réinventer
+
+- Le mécanisme existant (précondition par hash + copie `.conflict-*`) est le
+  seul arbitre d'écriture locale. Le moteur de synchro ne contourne jamais
+  `save` : il l'appelle avec le hash lu, et laisse le service trancher.
+- Règle de priorité : **le plus récent gagne** (`updated_at` comparé en
+  instants). En cas d'égalité stricte, le local gagne (idempotence : un
+  second échange ne change rien).
+- Aucune donnée n'est écrasée sans trace : la version perdante est conservée
+  dans une copie `.conflict-*` (même convention de nommage que le reste du
+  vault) et le conflit est compté + listé dans le `SyncReport`.
+- Les suppressions ne détruisent rien : côté distant c'est `deleted_at`,
+  côté local c'est la corbeille `.dayali/trash/`.
+- **Écriture locale pendant un échange :** les commandes de synchro sont
+  asynchrones et ne prennent pas le verrou d'écriture `AppState` (un
+  `MutexGuard` standard ne peut pas traverser un `await` dans le futur
+  `Send` de Tauri — comme `calendar_feed_refresh`). Une modification locale
+  qui tombe pendant l'échange ne perd rien : l'application distante échoue
+  sur la précondition et laisse une copie `.conflict-*` (comptée), et le
+  recouvrement de curseur de 5 minutes (§5.4) fait re-pousser une
+  modification locale manquée au prochain échange.
+
+### 5.4 Horloges et curseurs
+
+- Les `updated_at` locaux viennent de l'horloge de la machine, les distants
+  de l'horloge Supabase (`now()` + trigger). Un décalage de quelques minutes
+  entre deux machines ferait rater des lignes avec un curseur strict : les
+  requêtes utilisent donc un **recouvrement de 5 minutes** (`curseur − 5 min`)
+  et l'application est idempotente (comparaison d'instants, pas de réécriture
+  si égal). Le prix est quelques lignes relues en trop à chaque échange,
+  négligeable à cette échelle.
+- `due_at` est un instant UTC. La conversion aller
+  (`dueDate` + `dueTime` + `dueTimeZone` → instant) utilise le fuseau du
+  rappel ; la conversion retour utilise le fuseau de la machine et conserve
+  le `dueTimeZone` du fichier local quand il existe. Un rappel sans
+  `dueDate` a `due_at = NULL`.
+
+### 5.5 Ce qui n'est pas synchronisé en tranche 1 (et pourquoi)
+
+- `notes` : pas de colonne distante. Le mobile n'édite que les champs
+  synchronisés (`title`, `done`, `due_at`, `list_id`, `sort_key`) ; une note
+  locale n'est ni envoyée ni écrasée. Colonne à ajouter en phase 2.
+- `projectId`, `recurrence` (V2, non écrite), `completedAt` (dérivé de
+  `done` + `updatedAt` à l'application : `done` ⇒ `completedAt = updatedAt`,
+  rouvert ⇒ `completedAt = NULL`).
+- Les définitions de listes (`reminders/lists/*.json`) : référencées par id,
+  pas synchronisées. Phase 2.
+- Les événements d'agenda : table créée, moteur en phase 2.
+
+---
+
+## 6. Authentification multi-utilisateur
+
+DayaliCompagnon aura de **vrais utilisateurs** : l'authentification n'est pas
+un détail de configuration, c'est une partie du produit.
+
+### 6.1 Comptes
+
+- Chaque utilisateur crée un compte via **Supabase Auth** : email + mot de
+  passe et/ou magic link (lien de connexion par email). **OAuth Google** est
+  une option à envisager (phase 2) : elle demande un client OAuth Google
+  Cloud + l'activation du fournisseur dans le dashboard Supabase.
+- Création de compte : depuis la PWA compagnon (phase 2, `supabase-js`,
+  `signUp`) ou depuis le tableau de bord Supabase (Authentication → Add
+  user). Le bureau ne crée pas de compte en tranche 1 : il ne fait que la
+  connexion.
+- **L'utilisateur ne touche jamais directement à la base.** Chaque requête
+  (PostgREST, GoTrue) part avec le JWT de session de l'utilisateur
+  (`Authorization: Bearer <access_token>`) ; c'est RLS qui décide ce qu'il
+  voit. Il n'y a pas de requête anonyme sur les tables métier : la clé
+  `anon` seule ne donne accès à rien sans JWT (les politiques exigent
+  `auth.uid() = user_id`).
+
+### 6.2 Connexion
+
+- **Bureau (tranche 1) :** email + mot de passe dans le dialogue de liaison
+  (password grant GoTrue, §3.2). Le mot de passe n'est jamais stocké.
+- **PWA (phase 2) :** magic link (redirection navigateur naturelle côté web)
+  et/ou email + mot de passe ; OAuth Google si activé.
+- **Cible, phase 2 côté bureau :** connexion par fenêtre navigateur (magic
+  link / OAuth) avec retour dans l'app. Elle demande un mécanisme de retour
+  (schéma d'URL personnalisé ou page relais locale) : non implémentée en
+  tranche 1, le pont est alors le collage d'une session obtenue dans le
+  navigateur.
+- **Refresh :** `grant_type=refresh_token` avant chaque échange si le jeton
+  d'accès est expiré ; un refresh en échec (révoqué) rend `sync_now` en
+  `E_UNAUTHORIZED` avec l'invitation à se reconnecter.
+
+### 6.3 Discipline des clés — non négociable
+
+| Clé | Statut | Où |
+|---|---|---|
+| `anon` (publishable) | **Publique par conception.** Elle identifie le projet, pas un utilisateur ; seule, elle ne donne accès à rien (RLS). | Dans l'app cliente (bureau + PWA) et dans `sync.json`. La commiter dans le dépôt reste déconseillée (elle révèle le projet), mais elle n'est pas un secret. |
+| `service_role` | **Contourne RLS : accès total à la base.** | **Jamais** dans une app cliente, **jamais** dans le dépôt, **jamais** dans le vault. Côté serveur / admin uniquement (scripts de maintenance, Edge Functions avec précaution). L'app refuse de la stocker à la liaison. |
+| JWT de session | Secret de l'utilisateur. | Trousseau du système (§3.3), jamais dans le vault ni dans les journaux. |
+| Mot de passe | Secret de l'utilisateur. | Nulle part : transmis une fois à GoTrue, jamais stocké. |
+
+### 6.4 RLS — la seule barrière entre utilisateurs
+
+- Chaque table porte `user_id` (UUID Auth) avec une clé étrangère vers
+  `auth.users (id) ON DELETE CASCADE` (suppression du compte ⇒ suppression
+  des lignes, RGPD).
+- Politiques `SELECT / INSERT / UPDATE / DELETE` limitées à
+  `(select auth.uid()) = user_id` avec `TO authenticated` sur **toutes** les
+  tables. Les règles de sécurité détaillées (UPDATE = USING + WITH CHECK,
+  SELECT obligatoire pour UPDATE, jamais `auth.role()` ni `user_metadata`,
+  aucune fonction SECURITY DEFINER ni vue sans protection) sont en §4.3 et
+  dans l'en-tête de la migration.
+- Vérification après application : les 8 requêtes de test de §4.3, puis
+  `get_advisors` via le MCP. Un correctif sans vérification est incomplet.
+
+---
+
+## 7. Passerelle ICS (bureau → mobile)
+
+- Les abonnements aux flux sont **propres à la machine, hors vault**
+  (`FeedSubscription`, `services/feeds.rs`). Le mobile ne s'abonne à rien.
+- Phase 2 : après chaque `calendar_feed_refresh`, le bureau normalise les
+  occurrences (locales + flux, fenêtre glissante, par ex. −30 j / +180 j) et
+  les upsert dans `agenda_events` avec `source_feed = feedId` (ou `NULL`
+  pour un événement local). Les occurrences passées sortent de la fenêtre et
+  sont marquées `deleted_at`.
+- Les événements de flux sont en lecture seule côté mobile (`source_feed`
+  non nul ⇒ pas d'édition). Les événements locaux sont éditables : l'édition
+  mobile écrit dans `agenda_events`, le bureau la répercute dans
+  `calendar/<id>.ics` via le service existant (précondition + conflit).
+- **Piste future, non implémentée :** une Edge Function Supabase qui
+  récupère les flux ICS directement (utile si le bureau est éteint). Elle
+  exigerait de stocker les URL de flux — dont des URL privées — côté serveur :
+  à peser contre le principe de minimisation, et à ne faire qu'avec le
+  consentement explicite de l'utilisateur.
+
+---
+
+## 8. Plan par phases
+
+| Phase | Contenu | État |
+|---|---|---|
+| **0** | Trous de l'audit (journal, listes, `dayStartHour`) | Claude, en cours |
+| **1** | Cette tranche : migration SQL, liaison liée au vault, session dans le trousseau du système, moteur Rust rappels (push/pull, conflits, suppressions douces), IPC + Réglages (lier / délier / synchroniser maintenant), tests | En cours |
+| **2** | PWA mobile en lecture (jour, tâches, agenda), puis écriture tâches (cocher, créer, renommer) ; moteur agenda côté bureau (passerelle ICS → `agenda_events`, application des éditions mobiles) ; synchro des définitions de listes ; colonne `notes` ; connexion bureau par fenêtre navigateur (magic link / OAuth) | À faire |
+| **3** | Notifications push web (Edge Function + web-push), cache hors ligne PWA, synchro automatique (à l'ouverture du vault, puis périodique — sans jamais bloquer l'ouverture en cas d'erreur réseau), bouton « Supprimer mon compte » côté PWA | À faire |
+
+La synchro **manuelle** est volontaire en tranche 1 : une synchro automatique
+qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
+
+---
+
+## 9. Limites honnêtes
+
+- **Données en clair chez Supabase.** Les titres, échéances et statuts sont
+  lisibles par quiconque accède à la base (opérateur, sauvegarde, injonction).
+  Pas de chiffrement de bout en bout dans cette tranche. Le vault local n'est
+  pas chiffré non plus (audit point 6) : la synchro n'abaisse pas le niveau
+  local, elle l'étend au serveur. Le chiffrement côté client (champ par champ)
+  est une piste de phase 3, pas un prérequis.
+- **RLS est la seule barrière entre utilisateurs.** Les politiques sont dans
+  la migration et doivent être vérifiées après application (`SELECT` avec un
+  autre `user_id` doit revenir vide). Une RLS mal posée = fuite. Avec de
+  vrais utilisateurs, une fuite n'est plus un incident de test : c'est une
+  violation de données personnelles.
+- **Pas de temps réel en tranche 1.** Le mobile ne voit les changements du
+  bureau qu'après un `sync_now` manuel côté bureau (ou un refresh côté PWA
+  en phase 2). Supabase Realtime pourra pousser les changements en phase 2.
+- **Un seul vault actif par échange.** `sync_now` synchronise le vault
+  ouvert. Deux vaults liés au même compte sont distingués par `vault_id`,
+  mais la PWA devra choisir quel vault afficher (phase 2).
+- **Suppression définitive impossible à distance.** `deleted_at` ne supprime
+  jamais la ligne. Le ménage (purge des lignes supprimées depuis longtemps)
+  est manuel côté SQL.
+- **Le mobile ne remplace pas le bureau.** Tant que la phase 2 n'est pas
+  faite, le mobile ne fait rien ; la PWA est un second écran, pas un second
+  Dayali.
+- **Dernière écriture gagne, selon les horloges.** La résolution des
+  conflits compare des `updated_at` venus d'horloges différentes (machine
+  locale vs serveur). Une horloge très en retard peut faire perdre une
+  modification plus récente. Le recouvrement de 5 minutes (§5.4) absorbe les
+  petits décalages, pas une horloge déréglée.
+
+---
+
+## 10. Hors périmètre (explicite)
+
+- Journal, notes, photos d'accueil, projets, citations, fichiers du vault :
+  pas de synchronisation, pas de lecture distante.
+- App iOS / Android native.
+- Chiffrement de bout en bout (piste future, §9).
+- Synchro automatique, temps réel, résolution de conflits interactive.
+- Collaboration / partage entre utilisateurs : un compte Supabase = un
+  utilisateur = ses vaults. Pas de partage.
+- Connexion bureau par fenêtre navigateur (magic link / OAuth) : phase 2
+  (§6.2).
+
+---
+
+## 11. Mise en route (pour Tiago)
+
+### 11.1 Projet et base
+
+1. Créer un projet **gratuit** sur https://supabase.com (tier gratuit
+   suffisant : 500 Mo de base, largement assez pour des rappels).
+2. Dans l'éditeur SQL du projet, exécuter `supabase/migrations/0001_companion.sql`.
+3. Récupérer **Project URL** et **clé `anon`** (Settings → API). Ne jamais
+   utiliser la clé `service_role` : elle est refusée par l'app.
+4. Vérifier RLS : les 8 requêtes de test de §4.3 (deux comptes de test),
+   puis `get_advisors` via le MCP Supabase. Un correctif sans vérification
+   est incomplet.
+
+### 11.2 Authentification côté dashboard Supabase
+
+- **Fournisseurs activés** (Authentication → Providers) : Email (mot de
+  passe + magic link) en tranche 1 ; Google OAuth en option (phase 2 — exige
+  un client OAuth Google Cloud, avec ses identifiants côté Supabase).
+- **Confirmation d'email à l'inscription** : activée (par défaut chez
+  Supabase). Un compte non confirmé ne peut pas se connecter : c'est le
+  premier filtre anti-comptes jetables.
+- **SMTP personnalisé** (Authentication → SMTP Settings) : l'envoi d'email
+  intégré de Supabase (magic links, confirmations, réinitialisations) est
+  limité en volume et en délivrabilité — pour de vrais utilisateurs, brancher
+  un SMTP dédié (ex. Resend, SendGrid, ou le SMTP d'Infomaniak) avec un
+  domaine vérifié. Sans ça, les emails d'inscription atterrissent en spam ou
+  ne partent pas.
+- **URLs de redirection** (Authentication → URL Configuration) : déclarer le
+  domaine de la PWA (et `http://localhost` pour le développement) avant
+  d'activer le magic link — sinon les liens de connexion sont rejetés.
+- **Suppression de compte (RGPD)** : la suppression d'un utilisateur Auth
+  (dashboard, ou `supabase.auth.admin.deleteUser` côté serveur) supprime ses
+  lignes en cascade (FK `ON DELETE CASCADE`, §4). Prévoir aussi, côté PWA
+  (phase 2), un bouton « Supprimer mon compte » qui appelle une Edge
+  Function admin — un utilisateur ne peut pas supprimer son propre compte
+  Auth avec sa seule clé `anon`. Conserver une trace de la demande (date,
+  compte) hors de la base métier.
+
+### 11.3 Premier lien
+
+5. Créer un compte : en tranche 1, l'inscription se fait depuis le tableau
+   de bord Supabase (Authentication → Add user) ou depuis la future PWA ;
+   le bureau ne fait que la connexion.
+6. Dans Dayali → Réglages → Synchronisation (DayaliCompagnon) : coller
+   l'URL + la clé `anon`, saisir email + mot de passe, **Lier**, puis
+   **Synchroniser maintenant**. La session est enregistrée dans le trousseau
+   de la machine (§3.3).
+7. Vérifier dans Supabase (Table Editor) que les lignes `reminders`
+   apparaissent, avec le bon `user_id`.
+8. Sur une deuxième machine : ouvrir le même vault, constater que la
+   liaison est connue mais que la session est absente, se reconnecter avec
+   le même compte, synchroniser.

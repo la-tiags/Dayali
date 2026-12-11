@@ -19,3 +19,4 @@ pub mod feed_notes;
 pub mod machine;
 pub mod machine_local;
 pub mod reminders;
+pub mod sync;

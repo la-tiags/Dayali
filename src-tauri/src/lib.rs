@@ -141,6 +141,10 @@ pub fn run() {
             commands::home_photo::home_photo_seen_list,
             commands::home_photo::home_photo_seen_record,
             commands::app::system_accent_color,
+            commands::sync::sync_status,
+            commands::sync::sync_link,
+            commands::sync::sync_unlink,
+            commands::sync::sync_now,
         ])
         .run(tauri::generate_context!())
         .expect("échec du lancement de Dayali");

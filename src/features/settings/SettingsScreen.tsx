@@ -14,6 +14,7 @@ import { UpdatesPanel } from "../updates/UpdatesPanel";
 import { CalendarFeedsPanel } from "./CalendarFeedsPanel";
 import { NotificationSettings, type NotificationSettingsPatch } from "./NotificationSettings";
 import styles from "./SettingsScreen.module.css";
+import { SyncPanel } from "./SyncPanel";
 
 export interface SettingsScreenProps {
   vaultName: string;
@@ -61,6 +62,7 @@ export function SettingsScreen({
   const followSystemId = useId();
   const currentAccent = normalizeAccent(accentColor);
   const calendarsSectionId = useId();
+  const syncSectionId = useId();
   const notificationsSectionId = useId();
   const updatesSectionId = useId();
   const aboutSectionId = useId();
@@ -187,6 +189,13 @@ export function SettingsScreen({
           Calendriers en ligne
         </h2>
         <CalendarFeedsPanel />
+      </section>
+
+      <section className={styles.card} aria-labelledby={syncSectionId}>
+        <h2 className={styles.sectionTitle} id={syncSectionId}>
+          Synchronisation (DayaliCompagnon)
+        </h2>
+        <SyncPanel />
       </section>
 
       <section className={styles.card} aria-labelledby={notificationsSectionId}>

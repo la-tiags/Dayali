@@ -357,6 +357,54 @@ export interface AgendaFilter {
 /** Statut du module Agenda / Rappels (chargement, succès, vide, erreur). */
 export type ModuleStatus = "idle" | "loading" | "ready" | "error";
 
+/**
+ * Liaison de synchronisation DayaliCompagnon (`.dayali/sync.json`, voir
+ * `docs/schemas/sync.schema.json`). Ne contient **aucun jeton** : la session
+ * vit dans le trousseau du système de chaque machine.
+ */
+export interface SyncBinding {
+  readonly schemaVersion: number;
+  readonly linked: boolean;
+  readonly supabaseUrl: string | null;
+  readonly anonKey: string | null;
+  readonly userId: string | null;
+  readonly vaultId: string;
+  readonly lastPushAt: IsoDateTime | null;
+  readonly lastPullAt: IsoDateTime | null;
+  readonly knownRemoteIds: readonly string[];
+  readonly updatedAt: IsoDateTime;
+}
+
+/** État de la liaison tel que l'affiche Réglages (sans jamais exposer un jeton). */
+export interface SyncStatus {
+  readonly linked: boolean;
+  readonly supabaseHost: string | null;
+  readonly userId: string | null;
+  /** `false` sur une autre machine même si le vault est lié : reconnexion nécessaire. */
+  readonly sessionPresent: boolean;
+  readonly lastSyncedAt: IsoDateTime | null;
+  readonly knownRemoteCount: number;
+}
+
+/** Paramètres de `syncLink` : URL + clé anon du projet, identifiants du compte. */
+export interface SyncLinkInput {
+  readonly supabaseUrl: string;
+  readonly anonKey: string;
+  readonly email: string;
+  readonly password: string;
+}
+
+/** Bilan d'un échange `syncNow` (pull puis push des rappels). */
+export interface SyncReport {
+  readonly pushed: number;
+  readonly pulled: number;
+  readonly pushedDeleted: number;
+  readonly pulledDeleted: number;
+  readonly conflicts: number;
+  readonly warnings: readonly string[];
+  readonly syncedAt: IsoDateTime;
+}
+
 /** Contrat fin de journée partagé avec Rust et l'adaptateur IPC. */
 export type {
   ReminderHistoryEntry,

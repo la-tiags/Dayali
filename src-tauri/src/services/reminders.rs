@@ -617,7 +617,10 @@ pub fn get_file_ref(root: &Path, id: &str) -> Result<FileRef, DayaliError> {
 /// Ne masque jamais l'erreur principale : les échecs de copie sont ignorés. Le
 /// nom suit la convention `<id>.conflict-<machine8><YYYYMMDDTHHMMSSZ>.json` ;
 /// un suffixe numérique évite d'écraser une copie de la même seconde.
-fn write_conflict_copy(
+///
+/// `pub(crate)` : le moteur de synchro (`services::sync`) réutilise ce
+/// mécanisme pour les conflits distants au lieu d'en réinventer un.
+pub(crate) fn write_conflict_copy(
     root: &Path,
     dir_rel: &str,
     id: &str,

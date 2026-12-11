@@ -11,6 +11,7 @@ pub mod day;
 pub mod home_photo;
 pub mod machine;
 pub mod reminder;
+pub mod sync;
 pub mod vault;
 
 use std::path::PathBuf;

@@ -24,10 +24,14 @@ import type {
   ReminderList,
   RemindersFilter,
   Sha256,
+  SyncLinkInput,
+  SyncReport,
+  SyncStatus,
   VaultInfo,
 } from "../contracts/types";
 
 export type { ReminderReportInput } from "../contracts/end-of-day";
+export type { SyncLinkInput } from "../contracts/types";
 
 export interface VaultOpenInput {
   /** Chemin absolu local choisi par l'utilisateur. */
@@ -194,6 +198,15 @@ export interface IpcApi {
   reminderListDelete(input: ReminderListDeleteInput): Promise<void>;
   /** Journalise puis applique une décision de report, de replanification, abandon ou restauration. */
   reminderReport(input: ReminderReportInput): Promise<Reminder>;
+
+  // Synchronisation DayaliCompagnon (liaison liée au vault, session au trousseau).
+  syncStatus(): Promise<SyncStatus>;
+  /** Lie le vault (URL + clé anon + compte Supabase Auth). Refuse si déjà lié. */
+  syncLink(input: SyncLinkInput): Promise<SyncStatus>;
+  /** Délie le vault (session du trousseau effacée, curseurs conservés). */
+  syncUnlink(): Promise<SyncStatus>;
+  /** Échange complet : pull puis push des rappels. */
+  syncNow(): Promise<SyncReport>;
 
   // Photo d'accueil Unsplash (mode en ligne optionnel). La clé de l'app reste en Rust.
   /** `null` sans clé ; l'UI garde alors la photo Wikimedia embarquée. */

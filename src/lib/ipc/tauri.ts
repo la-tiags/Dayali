@@ -13,6 +13,8 @@ import type {
   MachineLocal,
   Reminder,
   ReminderList,
+  SyncReport,
+  SyncStatus,
   VaultInfo,
 } from "../contracts/types";
 import type {
@@ -32,6 +34,7 @@ import type {
   ReminderListSaveInput,
   ReminderReportInput,
   ReminderSaveInput,
+  SyncLinkInput,
   VaultCreateInput,
   VaultOpenInput,
 } from "./api";
@@ -140,6 +143,20 @@ export const tauriIpc: IpcApi = {
       sourceDay: input.sourceDay,
       logicalDay: input.logicalDay,
     }),
+
+  syncStatus: () => invoke<SyncStatus>("sync_status"),
+
+  syncLink: (input: SyncLinkInput) =>
+    invoke<SyncStatus>("sync_link", {
+      supabaseUrl: input.supabaseUrl,
+      anonKey: input.anonKey,
+      email: input.email,
+      password: input.password,
+    }),
+
+  syncUnlink: () => invoke<SyncStatus>("sync_unlink"),
+
+  syncNow: () => invoke<SyncReport>("sync_now"),
 
   homePhotoUnsplash: (input) => invoke<HomePhoto | null>("home_photo_unsplash", { input }),
 

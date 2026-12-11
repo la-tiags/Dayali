@@ -15,6 +15,7 @@ pub mod migrations;
 pub mod paths;
 pub mod quotes;
 pub mod reminders;
+pub mod sync;
 pub mod system_accent;
 pub mod vault;
 

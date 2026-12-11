@@ -20,6 +20,9 @@ import type {
   ReminderList,
   RemindersFilter,
   Sha256,
+  SyncBinding,
+  SyncReport,
+  SyncStatus,
   VaultInfo,
 } from "../contracts/types";
 import { formatLocalDate, logicalDay } from "../day";
@@ -34,6 +37,7 @@ import type {
   HomePhoto,
   IpcApi,
   ReminderReportInput,
+  SyncLinkInput,
   VaultCreateInput,
   VaultOpenInput,
 } from "./api";
@@ -74,6 +78,11 @@ export interface MockIpcOptions {
   readonly moduleData?: MockModuleData;
   /** Chemin de vault initial à créer et ouvrir automatiquement. */
   readonly initialVaultPath?: string;
+  /**
+   * Liaison initiale (vault lié sur une autre machine : la session du
+   * trousseau est absente, il faut se reconnecter).
+   */
+  readonly syncBinding?: SyncBinding;
 }
 
 export interface MockModuleData {
@@ -297,6 +306,58 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   const listHashes = new Map<string, Sha256>(
     lists.map((list) => [list.id, mockRevision(JSON.stringify(list))]),
   );
+
+  // Synchronisation DayaliCompagnon : la liaison vit dans le vault simulé,
+  // la session en mémoire (trousseau simulé). Sans réseau : `syncNow`
+  // n'a rien à pousser ni à tirer, il valide le contrat (lié + session).
+  let syncBinding: SyncBinding | null = options.syncBinding ? clone(options.syncBinding) : null;
+  let syncSessionPresent = false;
+  const MOCK_SYNC_USER_ID = "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b";
+  const MOCK_SYNC_VAULT_ID = "0199a1b2-7ff0-7a01-8a01-000000000042";
+
+  function syncStatusOf(): SyncStatus {
+    if (!syncBinding?.linked) {
+      return {
+        linked: false,
+        supabaseHost: null,
+        userId: null,
+        sessionPresent: false,
+        lastSyncedAt: null,
+        knownRemoteCount: 0,
+      };
+    }
+    return {
+      linked: true,
+      supabaseHost: syncBinding.supabaseUrl?.replace(/^https:\/\//, "").replace(/\/$/, "") ?? null,
+      userId: syncBinding.userId,
+      sessionPresent: syncSessionPresent,
+      lastSyncedAt:
+        [syncBinding.lastPullAt, syncBinding.lastPushAt]
+          .filter((value): value is string => value !== null)
+          .sort()
+          .at(-1) ?? null,
+      knownRemoteCount: syncBinding.knownRemoteIds.length,
+    };
+  }
+
+  function isServiceRoleKey(key: string): boolean {
+    // Même règle que Rust (`is_service_role_key`) : rôle lu dans le payload
+    // JWT, sans vérifier la signature.
+    try {
+      const payload = key.split(".")[1];
+      if (!payload) return false;
+      const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+      const json = JSON.parse(atob(padded)) as unknown;
+      return (
+        typeof json === "object" &&
+        json !== null &&
+        (json as Record<string, unknown>).role === "service_role"
+      );
+    } catch {
+      return false;
+    }
+  }
 
   function requireVault(): MockVault {
     const vault = activeVaultPath ? vaults.get(activeVaultPath) : undefined;
@@ -866,6 +927,100 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     },
 
     // Le mock navigateur ne fait aucun appel réseau : la photo embarquée reste affichée.
+    async syncStatus(): Promise<SyncStatus> {
+      requireVault();
+      return syncStatusOf();
+    },
+
+    async syncLink(input: SyncLinkInput): Promise<SyncStatus> {
+      requireVault();
+      // Refusé seulement si une session existe déjà pour ce vault : un vault
+      // lié mais sans session locale (ouvert sur une autre machine) accepte
+      // une reconnexion — les curseurs et le `vaultId` sont conservés.
+      if (syncBinding?.linked && syncSessionPresent) {
+        throw new IpcError(
+          "E_CONFLICT",
+          "Vault déjà lié sur cette machine : déliez-le d'abord avant de lier un autre compte.",
+        );
+      }
+      const url = input.supabaseUrl.trim().replace(/\/$/, "");
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) {
+        throw new IpcError(
+          "E_SCHEMA_INVALID",
+          "URL Supabase attendue : https://<ref>.supabase.co.",
+        );
+      }
+      if (isServiceRoleKey(input.anonKey)) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Clé service_role refusée : utilisez la clé anon (publishable) du projet.",
+        );
+      }
+      if (!input.email.trim() || !input.password) {
+        throw new IpcError("E_SCHEMA_INVALID", "Email et mot de passe requis pour lier le vault.");
+      }
+      // Pas de réseau dans le mock : la session est « créée » en mémoire
+      // (trousseau simulé), comme Rust l'enregistre dans le trousseau.
+      syncSessionPresent = true;
+      syncBinding = {
+        schemaVersion: 1,
+        linked: true,
+        supabaseUrl: url,
+        anonKey: input.anonKey,
+        userId: MOCK_SYNC_USER_ID,
+        vaultId: syncBinding?.vaultId ?? MOCK_SYNC_VAULT_ID,
+        lastPushAt: syncBinding?.lastPushAt ?? null,
+        lastPullAt: syncBinding?.lastPullAt ?? null,
+        knownRemoteIds: syncBinding?.knownRemoteIds ?? [],
+        updatedAt: now().toISOString(),
+      };
+      return syncStatusOf();
+    },
+
+    async syncUnlink(): Promise<SyncStatus> {
+      requireVault();
+      if (!syncBinding?.linked) return syncStatusOf();
+      syncSessionPresent = false;
+      syncBinding = {
+        ...syncBinding,
+        linked: false,
+        supabaseUrl: null,
+        anonKey: null,
+        userId: null,
+        updatedAt: now().toISOString(),
+      };
+      return syncStatusOf();
+    },
+
+    async syncNow(): Promise<SyncReport> {
+      requireVault();
+      if (!syncBinding?.linked) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Vault non lié : liez-le dans Réglages → Synchronisation avant de synchroniser.",
+        );
+      }
+      if (!syncSessionPresent) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Session absente sur cette machine : reconnectez-vous dans Réglages → Synchronisation.",
+        );
+      }
+      // Sans réseau, rien à pousser ni à tirer : l'échange réussit à vide
+      // et fait avancer les curseurs, comme un échange réel sans changement.
+      const syncedAt = now().toISOString();
+      syncBinding = { ...syncBinding, lastPushAt: syncedAt, lastPullAt: syncedAt };
+      return {
+        pushed: 0,
+        pulled: 0,
+        pushedDeleted: 0,
+        pulledDeleted: 0,
+        conflicts: 0,
+        warnings: [],
+        syncedAt,
+      };
+    },
+
     async homePhotoUnsplash(): Promise<HomePhoto | null> {
       return null;
     },
