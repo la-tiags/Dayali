@@ -10,7 +10,7 @@ const CONTROL_CHARS = /\p{Cc}/u;
 /** Noms de périphériques réservés par Windows, avec ou sans extension (`CON`, `con.txt`…). */
 const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
 
-export function detectSeparator(path: string): "/" | "\\" {
+function detectSeparator(path: string): "/" | "\\" {
   if (path.includes("/")) return "/";
   if (path.includes("\\")) return "\\";
   return "/";
@@ -62,12 +62,4 @@ export function validateVaultName(name: string): string | null {
     return "Le nom ne doit pas dépasser 255 octets.";
   }
   return null;
-}
-
-/** Vérification de forme d'un chemin absolu local (macOS, Linux, Windows). */
-export function assertAbsolutePath(path: string): string {
-  const trimmed = path.trim();
-  if (!trimmed) throw new Error("Chemin vide.");
-  if (!isAbsolutePath(trimmed)) throw new Error(`Chemin absolu attendu : ${trimmed}`);
-  return trimmed;
 }

@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Button } from "../../components/ui/Button";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { SettingToggle } from "../../components/ui/SettingToggle";
 import type { NotificationSettings as NotificationSettingsValue } from "../../lib/notifications";
 import {
@@ -199,7 +200,9 @@ export function SettingsScreen({
             onChange={onNotificationsChange}
           />
         ) : (
-          <p className={styles.hint}>Chargement des préférences…</p>
+          <DelayedStatus>
+            <p className={styles.hint}>Chargement des préférences…</p>
+          </DelayedStatus>
         )}
       </section>
 

@@ -441,7 +441,7 @@ export function readPhotoIdHistory(): string[] {
   }
 }
 
-export function recordPhotoIdHistory(id: string): void {
+function recordPhotoIdHistory(id: string): void {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     const history = readPhotoIdHistory().filter((item) => item !== id);

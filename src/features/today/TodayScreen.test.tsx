@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import bundledQuotes from "../../assets/quotes-fr.json";
+import { LOADING_INDICATOR_DELAY_MS } from "../../components/ui/DelayedStatus";
 import type { LocalCalendarEvent, Reminder } from "../../lib/contracts/types";
 import { TodayScreen, type TodayScreenProps } from "./TodayScreen";
 
@@ -459,9 +460,16 @@ describe("TodayScreen — état aperçu", () => {
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   });
 
-  it("affiche le chargement des rappels", () => {
-    renderToday({ initialPhase: "preview", remindersStatus: "loading" });
-    expect(screen.getByText("Chargement des rappels…")).toBeInTheDocument();
+  it("n'affiche le chargement des rappels que si l'attente dure", () => {
+    vi.useFakeTimers();
+    try {
+      renderToday({ initialPhase: "preview", remindersStatus: "loading" });
+      expect(screen.queryByText("Chargement des rappels…")).toBeNull();
+      act(() => vi.advanceTimersByTime(LOADING_INDICATOR_DELAY_MS));
+      expect(screen.getByText("Chargement des rappels…")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("affiche l'erreur réelle et permet de réessayer", async () => {

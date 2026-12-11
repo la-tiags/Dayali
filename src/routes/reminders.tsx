@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
+import { DelayedStatus } from "../components/ui/DelayedStatus";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import { RemindersScreen } from "../features/reminders/RemindersScreen";
 import { resolveTimeZone, systemTimeZone } from "../lib/time";
@@ -38,7 +39,9 @@ export function RemindersRoute() {
   if (!vault) {
     return (
       <main>
-        <p role="status">Chargement des rappels…</p>
+        <DelayedStatus>
+          <p role="status">Chargement des rappels…</p>
+        </DelayedStatus>
       </main>
     );
   }

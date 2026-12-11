@@ -3,7 +3,7 @@ import type { DayState } from "@/lib/contracts/types";
 export type IsoDateTime = string;
 export type LocalDate = string;
 
-export function toIso(instant: string | Date): string {
+function toIso(instant: string | Date): string {
   return instant instanceof Date ? instant.toISOString() : instant;
 }
 

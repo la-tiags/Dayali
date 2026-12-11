@@ -14,7 +14,7 @@ pub fn read_accent_color() -> Option<String> {
         apple_accent_index()
             .and_then(accent_from_index)
             .map(str::to_string)
-            .or_else(|| apple_highlight_color())
+            .or_else(apple_highlight_color)
     }
     #[cfg(target_os = "windows")]
     {

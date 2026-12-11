@@ -1,6 +1,7 @@
 import type { FormEvent, KeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { Icon } from "../../components/ui/Icon";
 import type { LocalDate, Reminder, ReminderList } from "../../lib/contracts/types";
 import { formatLocalDate, logicalDay } from "../../lib/day";
@@ -354,7 +355,7 @@ export function RemindersScreen({
             Rappels
           </h1>
           <p className={styles.meta}>
-            {loading ? "Chargement…" : countLabel(orderedItems.length, "rappel")}
+            {loading ? null : countLabel(orderedItems.length, "rappel")}
           </p>
         </div>
         <fieldset className={styles.viewSwitch}>
@@ -529,9 +530,11 @@ export function RemindersScreen({
         </h2>
 
         {loading ? (
-          <p className={styles.empty} role="status" aria-live="polite">
-            Chargement des rappels…
-          </p>
+          <DelayedStatus>
+            <p className={styles.empty} role="status" aria-live="polite">
+              Chargement des rappels…
+            </p>
+          </DelayedStatus>
         ) : orderedItems.length === 0 ? (
           <div className={styles.empty} role="status">
             <p>

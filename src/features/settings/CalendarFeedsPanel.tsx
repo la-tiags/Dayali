@@ -1,18 +1,12 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../components/ui/Button";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import type { CalendarFeed, FeedVisibility } from "../../lib/contracts/types";
 import { getIpc } from "../../lib/ipc";
 import styles from "./CalendarFeedsPanel.module.css";
 
 /** Couleurs proposées pour distinguer un calendrier abonné dans l'agenda. */
-export const FEED_COLORS = [
-  "#e08a52",
-  "#4f8cf7",
-  "#3fb97f",
-  "#c77dff",
-  "#f2c94c",
-  "#ef6b6b",
-] as const;
+const FEED_COLORS = ["#e08a52", "#4f8cf7", "#3fb97f", "#c77dff", "#f2c94c", "#ef6b6b"] as const;
 
 const COLOR_NAMES: Record<(typeof FEED_COLORS)[number], string> = {
   "#e08a52": "Orange",
@@ -160,9 +154,11 @@ export function CalendarFeedsPanel() {
       ) : null}
 
       {feeds === null ? (
-        <p role="status" className={styles.muted}>
-          Chargement des calendriers…
-        </p>
+        <DelayedStatus>
+          <p role="status" className={styles.muted}>
+            Chargement des calendriers…
+          </p>
+        </DelayedStatus>
       ) : feeds.length === 0 ? (
         <p className={styles.muted}>Aucun calendrier en ligne pour l'instant.</p>
       ) : (

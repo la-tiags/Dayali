@@ -100,6 +100,9 @@ pub struct LocalCalendarEvent {
 }
 
 impl LocalCalendarEvent {
+    // Constructeur de test/fabrique : un paramètre par champ du contrat. Un objet « builder »
+    // n'apporterait ici que du bruit.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: &str,
         uid: &str,

@@ -246,8 +246,7 @@ pub fn normalize_absolute_display(path: &Path) -> String {
     if is_root {
         return text;
     }
-    text.trim_end_matches(|character| character == '/' || character == '\\')
-        .to_string()
+    text.trim_end_matches(['/', '\\']).to_string()
 }
 
 /// Nom affiché du vault (nom du dossier racine).

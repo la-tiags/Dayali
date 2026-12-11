@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
+import { DelayedStatus } from "../components/ui/DelayedStatus";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { resolveNotificationSettings } from "../lib/notifications";
@@ -52,7 +53,9 @@ export function SettingsRoute() {
   if (!vault || !config) {
     return (
       <main>
-        <p role="status">Chargement des réglages…</p>
+        <DelayedStatus>
+          <p role="status">Chargement des réglages…</p>
+        </DelayedStatus>
       </main>
     );
   }

@@ -2,11 +2,6 @@ import { addDays } from "./agenda";
 import type { LocalDate, Reminder, RemindersFilter } from "./contracts/types";
 import { parseZonedDateTime } from "./time";
 
-/** « Ma journée » = filtre à échéances ≤ jour logique (retards inclus) ; `{}` ou `null` = tous les rappels. */
-export function isMaJournee(filter: RemindersFilter | null | undefined): boolean {
-  return filter?.dueWithinDays === 0;
-}
-
 /** Urgence d'un rappel : `today` (aujourd'hui ou en retard), `upcoming` (daté, plus tard) ou `someday` (sans échéance). */
 export type ReminderUrgency = "today" | "upcoming" | "someday";
 
@@ -33,11 +28,6 @@ export function prioritizeReminders<T extends Reminder>(
     (a, b) =>
       URGENCY_RANK[reminderUrgency(a, logicalDay)] - URGENCY_RANK[reminderUrgency(b, logicalDay)],
   );
-}
-
-/** Filtre d'une liste de rappels choisie par l'utilisateur. */
-export function filterForList(listId: string): RemindersFilter {
-  return { listIds: [listId] };
 }
 
 /** Filtre « Ma journée » (étape (c) : vue calculée, pas un fichier). */

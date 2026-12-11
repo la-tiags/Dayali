@@ -65,15 +65,11 @@ pub enum CarryOverAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum ReminderHistoryStatus {
     Pending,
+    #[default]
     Applied,
-}
-
-impl Default for ReminderHistoryStatus {
-    fn default() -> Self {
-        Self::Applied
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

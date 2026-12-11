@@ -172,8 +172,3 @@ export function collectNotifications(input: NotificationTickInput): Notification
 
   return candidates;
 }
-
-/** Date civile utilisée pour les événements (indépendante de la journée logique). */
-export function civilDateAt(now: Date, timeZone: string): LocalDate {
-  return localDateInZone(now, timeZone);
-}

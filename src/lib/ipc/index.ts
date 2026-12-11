@@ -38,4 +38,3 @@ export function getIpc(): IpcApi {
 }
 
 export type { IpcApi } from "./api";
-export { isTauriRuntime } from "./runtime";

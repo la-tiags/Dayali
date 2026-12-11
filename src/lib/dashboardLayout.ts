@@ -2,9 +2,9 @@ import type { WidgetPlacement } from "./contracts/types";
 
 /** Grille du dashboard : 12 colonnes (invariant du schéma), hauteurs en lignes de `rowHeight` px. */
 export const GRID_COLUMNS = 12;
-export const MIN_WIDGET_W = 2;
-export const MIN_WIDGET_H = 2;
-export const MAX_WIDGET_H = 24;
+const MIN_WIDGET_W = 2;
+const MIN_WIDGET_H = 2;
+const MAX_WIDGET_H = 24;
 const MAX_ROW = 1000;
 
 export type WidgetLayout = WidgetPlacement["layout"];

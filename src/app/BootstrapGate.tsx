@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect } from "react";
+import { DelayedStatus } from "../components/ui/DelayedStatus";
 import { useAppStore } from "../stores/app.store";
 
 /**
@@ -16,6 +17,8 @@ function Splash({ label }: { label: string }) {
         minHeight: "100%",
         alignItems: "center",
         justifyContent: "center",
+        flexDirection: "column",
+        gap: "var(--space-2)",
         color: "var(--color-text-muted)",
       }}
     >
@@ -25,6 +28,12 @@ function Splash({ label }: { label: string }) {
       >
         Dayali
       </p>
+      {/* L'étape en cours n'apparaît que si l'attente dure : sinon, le nom seul suffit. */}
+      <DelayedStatus delayMs={1000}>
+        <p aria-hidden="true" style={{ margin: 0, fontSize: "var(--text-sm)" }}>
+          {label}
+        </p>
+      </DelayedStatus>
     </div>
   );
 }

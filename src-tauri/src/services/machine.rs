@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use crate::error::{DayaliError, ErrorCode};
 use crate::models::common::{is_local_date, is_uuid, to_iso, FileRef, Precondition};
-use crate::models::config::is_revision;
 use crate::models::day::DayState;
 use crate::models::machine::{
     CarryOverAction, LocalState, MachineFile, MachineProfile, ReminderHistoryEntry,
@@ -300,57 +299,6 @@ pub fn load_or_create_vault_machine(
     }
 }
 
-/// Patch de `localState` avec précondition stricte sur le fichier machine.
-pub fn patch_local_state(
-    root: &Path,
-    machine_id: &str,
-    patch: &Value,
-    expected_revision: &str,
-) -> Result<(LocalState, String), DayaliError> {
-    if !is_revision(expected_revision) {
-        return Err(DayaliError::schema_invalid(
-            "/expectedRevision",
-            "expectedRevision : SHA-256 hexadécimal minuscule attendu",
-        ));
-    }
-    if !patch.is_object() {
-        return Err(DayaliError::schema_invalid(
-            "/patch",
-            "le patch de localState doit être un objet JSON",
-        ));
-    }
-
-    let (machine, file_ref) = read_vault_machine(root, machine_id)?;
-    if file_ref.hash != expected_revision {
-        return Err(services::precondition_failed(
-            "le fichier machine a changé depuis la lecture : recharge l'état local",
-            &file_ref,
-        ));
-    }
-
-    let mut merged = serde_json::to_value(&machine.local_state)?;
-    services::deep_merge(&mut merged, patch);
-    let local_state: LocalState = services::parse_json_value(merged, "localState")?;
-
-    if local_state == machine.local_state {
-        return Ok((local_state, file_ref.hash));
-    }
-
-    let mut next = machine;
-    next.local_state = local_state.clone();
-    next.validate(machine_id)?;
-    let rel = machine_rel_path(machine_id)?;
-    let bytes = next.to_json_bytes()?;
-    let written = atomic::write_vault_bytes(
-        root,
-        &rel,
-        &bytes,
-        Some(&Precondition::hash(expected_revision)),
-        false,
-    )?;
-    Ok((local_state, written.hash))
-}
-
 /// Rejoue les intentions pending. Si la cible est déjà atteinte, seule
 /// l'intention est marquée applied ; sinon l'action est appliquée avec la
 /// précondition capturée dans l'entrée (le hash est relu, jamais deviné).
@@ -507,6 +455,8 @@ fn carry_over_candidates(
 /// État de journée courant, calculé depuis le fichier machine du vault.
 /// Enregistre et applique une décision de fin de journée avec journal d'intention.
 /// Chaque clé est idempotente (rappel + action + journée logique).
+// Une action de report porte naturellement tous ces paramètres (contrat IPC `reminder_report`).
+#[allow(clippy::too_many_arguments)]
 pub fn apply_reminder_action(
     root: &Path,
     machine_id: &str,
@@ -1157,47 +1107,6 @@ mod tests {
         assert_eq!(reference.hash, unchanged.hash);
     }
 
-    #[test]
-    fn local_state_patch_requires_the_current_revision() {
-        let (_dir, root) = vault();
-        load_or_create_vault_machine(
-            &root,
-            MACHINE_ID,
-            &profile(),
-            at("2026-10-27T08:00:00.000Z"),
-            "/tmp/vault",
-        )
-        .unwrap();
-        let (_, reference) = read_vault_machine(&root, MACHINE_ID).unwrap();
-        let before = std::fs::read(root.join(machine_rel_path(MACHINE_ID).unwrap())).unwrap();
-
-        let error = patch_local_state(
-            &root,
-            MACHINE_ID,
-            &serde_json::json!({ "lastFullScanAt": "2026-10-27T09:00:00.000Z" }),
-            &"0".repeat(64),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::PreconditionFailed);
-        assert_eq!(
-            std::fs::read(root.join(machine_rel_path(MACHINE_ID).unwrap())).unwrap(),
-            before
-        );
-
-        let (patched, revision) = patch_local_state(
-            &root,
-            MACHINE_ID,
-            &serde_json::json!({ "lastFullScanAt": "2026-10-27T09:00:00.000Z" }),
-            &reference.hash,
-        )
-        .unwrap();
-        assert_eq!(
-            patched.last_full_scan_at.as_deref(),
-            Some("2026-10-27T09:00:00.000Z")
-        );
-        assert_ne!(revision, reference.hash);
-    }
-
     fn save_dated_reminder(
         root: &Path,
         list_id: &str,
@@ -1344,40 +1253,35 @@ mod tests {
         // Journal des actions : seule l'entrée portant la veille comme
         // `sourceDay` retire son rappel. Une entrée d'une autre journée ne doit
         // pas exclure un reste.
-        let (_, reference) = read_vault_machine(&root, MACHINE_ID).unwrap();
-        let (patched, _) = patch_local_state(
-            &root,
-            MACHINE_ID,
-            &serde_json::json!({
-                "reminderHistory": [
-                    {
-                        "id": "0199a1b2-0000-7000-8000-000000000201",
-                        "reminderId": PREV_OPEN,
-                        "action": "abandon",
-                        "sourceDay": "2026-10-27",
-                        "logicalDay": "2026-10-28",
-                        "dueDate": "2026-10-27",
-                        "newDueDate": null,
-                        "createdAt": "2026-10-28T09:01:00.000Z",
-                        "resolvedAt": "2026-10-28T09:01:01.000Z"
-                    },
-                    {
-                        "id": "0199a1b2-0000-7000-8000-000000000202",
-                        "reminderId": OLD_OPEN,
-                        "action": "tomorrow",
-                        "sourceDay": "2026-10-26",
-                        "logicalDay": "2026-10-27",
-                        "dueDate": "2026-10-20",
-                        "newDueDate": "2026-10-27",
-                        "createdAt": "2026-10-26T09:01:00.000Z",
-                        "resolvedAt": null
-                    }
-                ]
-            }),
-            &reference.hash,
-        )
+        let (machine, reference) = read_vault_machine(&root, MACHINE_ID).unwrap();
+        let mut patched = machine;
+        patched.local_state.reminder_history = serde_json::from_value(serde_json::json!([
+            {
+                "id": "0199a1b2-0000-7000-8000-000000000201",
+                "reminderId": PREV_OPEN,
+                "action": "abandon",
+                "sourceDay": "2026-10-27",
+                "logicalDay": "2026-10-28",
+                "dueDate": "2026-10-27",
+                "newDueDate": null,
+                "createdAt": "2026-10-28T09:01:00.000Z",
+                "resolvedAt": "2026-10-28T09:01:01.000Z"
+            },
+            {
+                "id": "0199a1b2-0000-7000-8000-000000000202",
+                "reminderId": OLD_OPEN,
+                "action": "tomorrow",
+                "sourceDay": "2026-10-26",
+                "logicalDay": "2026-10-27",
+                "dueDate": "2026-10-20",
+                "newDueDate": "2026-10-27",
+                "createdAt": "2026-10-26T09:01:00.000Z",
+                "resolvedAt": null
+            }
+        ]))
         .unwrap();
-        assert_eq!(patched.reminder_history.len(), 2);
+        write_machine_update(&root, MACHINE_ID, &patched, reference.hash).unwrap();
+        assert_eq!(patched.local_state.reminder_history.len(), 2);
 
         let after = day_state(&root, MACHINE_ID, 4, Tz::UTC, day).unwrap();
         let after_ids: Vec<&str> = after

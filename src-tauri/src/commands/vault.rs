@@ -12,7 +12,7 @@ use crate::services::vault;
 ///
 /// Idempotent : un vault déjà initialisé n'est jamais réécrit. Met à jour
 /// `machine.json` hors vault avec le même `machineId`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vault_open(state: State<'_, AppState>, path: String) -> Result<VaultInfo, DayaliError> {
     let _guard = state.lock_writes()?;
     let (open, local) = vault::open(&state, &path, Utc::now())?;
@@ -27,7 +27,7 @@ pub fn vault_open(state: State<'_, AppState>, path: String) -> Result<VaultInfo,
 /// Même verrou et même mise à jour d'état que `vault_open`. Un dossier cible
 /// non vide est refusé sans modification : c'est `vault_open` qui sert à ouvrir
 /// un vault existant.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vault_create(
     state: State<'_, AppState>,
     parent_path: String,
@@ -42,14 +42,8 @@ pub fn vault_create(
 }
 
 /// Ferme le vault actif.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vault_close(state: State<'_, AppState>) -> Result<(), DayaliError> {
     let _guard = state.lock_writes()?;
     vault::close(&state)
-}
-
-/// Informations du vault actif, révision de `config.json` recalculée.
-#[tauri::command]
-pub fn vault_info(state: State<'_, AppState>) -> Result<VaultInfo, DayaliError> {
-    vault::info(&state)
 }

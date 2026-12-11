@@ -13,8 +13,11 @@ use crate::models::day::DayState;
 use crate::services::machine;
 
 /// État de la journée logique courante.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn day_state_get(state: State<'_, AppState>) -> Result<DayState, DayaliError> {
+    // Combine les rappels et le journal de la machine : on ne doit pas les lire entre les deux
+    // écritures d'un report (`reminder_report`), d'où le même verrou que les écritures.
+    let _guard = state.lock_writes()?;
     let (root, machine_id, day_start_hour, time_zone) = vault_context(&state)?;
     machine::day_state(
         &root,
@@ -26,7 +29,7 @@ pub fn day_state_get(state: State<'_, AppState>) -> Result<DayState, DayaliError
 }
 
 /// Démarre la journée de `at` ; idempotent par journée logique et par machine.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn day_start(state: State<'_, AppState>, at: String) -> Result<DayState, DayaliError> {
     let _guard = state.lock_writes()?;
     let at = parse_at(&at)?;
@@ -35,7 +38,7 @@ pub fn day_start(state: State<'_, AppState>, at: String) -> Result<DayState, Day
 }
 
 /// Marque le message « il est tard » comme affiché pour la journée de `at`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn day_mark_late_night_shown(
     state: State<'_, AppState>,
     at: String,
@@ -50,7 +53,7 @@ pub fn day_mark_late_night_shown(
 ///
 /// La journée est passée explicitement : un bilan terminé après `dayStartHour` concerne
 /// encore la veille. Idempotent par journée logique et par machine.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn day_end(
     state: State<'_, AppState>,
     logical_day: String,
@@ -70,7 +73,7 @@ pub fn day_end(
 }
 
 /// Rouvre la fin de journée de `logical_day` : efface son marqueur sur cette machine.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn day_reopen(
     state: State<'_, AppState>,
     logical_day: String,

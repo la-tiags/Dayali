@@ -33,7 +33,7 @@ export interface DayaliError {
   readonly retryable: boolean;
 }
 
-export const ERROR_CODES: readonly ErrorCode[] = [
+const ERROR_CODES: readonly ErrorCode[] = [
   "E_VAULT_NOT_OPEN",
   "E_NOT_FOUND",
   "E_PRECONDITION_FAILED",
@@ -54,7 +54,7 @@ export const ERROR_CODES: readonly ErrorCode[] = [
 ];
 
 /** Libellés français des états d'erreur (l'UI parle français, les codes restent anglais). */
-export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
+const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   E_VAULT_NOT_OPEN: "Aucun vault n'est ouvert.",
   E_NOT_FOUND: "Fichier ou dossier introuvable.",
   E_PRECONDITION_FAILED: "Le fichier a changé entre-temps : rien n'a été écrasé.",
@@ -74,14 +74,8 @@ export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   E_INTERNAL: "Erreur interne de l'application.",
 };
 
-export function isErrorCode(value: unknown): value is ErrorCode {
+function isErrorCode(value: unknown): value is ErrorCode {
   return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
-}
-
-export function isDayaliError(value: unknown): value is DayaliError {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
-  return isErrorCode(candidate.code) && typeof candidate.message === "string";
 }
 
 /** Erreur levée par l'implémentation mock (et par les gardes locales). */

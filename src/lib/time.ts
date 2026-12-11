@@ -191,13 +191,3 @@ export function formatLocalDateLong(localDate: LocalDate, locale = "fr-FR"): str
     year: "numeric",
   }).format(safe);
 }
-
-/** Date courte `YYYY-MM-DD` telle qu'affichée dans les listes techniques. */
-export function formatShortDate(instant: Date, timeZone: string, locale = "fr-FR"): string {
-  return new Intl.DateTimeFormat(locale, {
-    timeZone,
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(instant);
-}

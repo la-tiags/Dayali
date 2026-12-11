@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import type {
   Reminder,
   ReminderList,
@@ -197,7 +198,11 @@ export function ReminderWidget({
   return (
     <div className={styles.container} aria-busy={loading}>
       {adapted.kind === "incompatible" ? <p role="alert">{adapted.message}</p> : null}
-      {loading ? <p aria-live="polite">Chargement des rappels…</p> : null}
+      {loading ? (
+        <DelayedStatus>
+          <p aria-live="polite">Chargement des rappels…</p>
+        </DelayedStatus>
+      ) : null}
       {error ? <p role="alert">Erreur : {error}</p> : null}
       {actionError ? <p role="alert">Erreur : {actionError}</p> : null}
       {warning ? <p role="status">Avertissement : {warning}</p> : null}

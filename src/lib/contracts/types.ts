@@ -119,14 +119,6 @@ export interface LocalState {
   readonly lastFullScanAt: IsoDateTime | null;
 }
 
-/** TODO(a) : remplacer par `z.infer<typeof machineSchema>`. */
-export interface MachineFile {
-  readonly schemaVersion: number;
-  readonly machineId: MachineId;
-  readonly name: string;
-  readonly localState: LocalState;
-}
-
 /** `machine.json` HORS vault (schéma `machine-local`). */
 export interface MachineLocal {
   readonly schemaVersion: number;

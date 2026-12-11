@@ -882,10 +882,6 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
 
 /** Identifiant de machine du mock, exporté pour les tests. */
 export const MOCK_MACHINE_ID = MACHINE_ID;
-/** Détection du runtime : l'app tourne dans Tauri 2 ou dans un navigateur de dev. */
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
 
 /** Crée un mock IPC pré-peuplé avec des données riches et réalistes pour les captures d'écran et la démo. */
 export function createRichMockIpc(): MockIpc {

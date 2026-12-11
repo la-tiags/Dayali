@@ -1,20 +1,16 @@
 import type {
   CalendarItem,
-  CalendarStatus,
   EventTimePoint,
   IsoDateTime,
   LocalCalendarEvent,
   LocalDate,
-  ReminderStatus,
 } from "./contracts/types";
 import { localTimeInZone } from "./time";
 
 /** Périodes d'affichage de l'agenda (SPEC §4 — V1 : jour, semaine, mois). */
 export type AgendaPeriod = "day" | "week" | "month";
 
-export const AGENDA_PERIODS: readonly AgendaPeriod[] = ["day", "week", "month"];
-
-export const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 
 /** `YYYY-MM-DD` + N jours. */
 export function addDays(date: LocalDate, days: number): LocalDate {
@@ -27,7 +23,7 @@ export function addDays(date: LocalDate, days: number): LocalDate {
 }
 
 /** Instant UTC (ms) de début d'un événement. */
-export function eventStartInstant(item: CalendarItem): number | null {
+function eventStartInstant(item: CalendarItem): number | null {
   const start = item.start;
   if ("date" in start) {
     const [y, m, d] = start.date.split("-").map(Number) as [number, number, number];
@@ -38,7 +34,7 @@ export function eventStartInstant(item: CalendarItem): number | null {
 }
 
 /** Instant UTC (ms) de fin — **exclusif** comme `DTEND` (RFC 5545) / `DTEND;VALUE=DATE`. */
-export function eventEndInstant(item: CalendarItem): number | null {
+function eventEndInstant(item: CalendarItem): number | null {
   const end = item.end;
   if ("date" in end) {
     const [y, m, d] = end.date.split("-").map(Number) as [number, number, number];
@@ -49,7 +45,7 @@ export function eventEndInstant(item: CalendarItem): number | null {
 }
 
 /** Fuseau d'affichage d'un événement (l'heure d'un allDay n'en a pas). */
-export function eventTimeZone(item: CalendarItem): string {
+function eventTimeZone(item: CalendarItem): string {
   const start = item.start;
   if ("date" in start) return "UTC";
   return start.timeZone;
@@ -79,7 +75,7 @@ function zonedOffsetMs(instant: number, timeZone: string): number {
 }
 
 /** Instant de début d'une journée civile dans un fuseau (bornes d'un jour logique). */
-export function localDayStartInstant(date: LocalDate, timeZone: string): number {
+function localDayStartInstant(date: LocalDate, timeZone: string): number {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
   const utcMidnight = Date.UTC(y, m - 1, d);
   return utcMidnight - zonedOffsetMs(utcMidnight, timeZone);
@@ -260,48 +256,6 @@ export function weekStartFor(date: LocalDate, weekStartsOn: 0 | 1 | 6): LocalDat
   const m = String(start.getUTCMonth() + 1).padStart(2, "0");
   const d = String(start.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
-}
-
-/** Libellé français d'un statut d'événement. */
-export function calendarStatusLabel(status: CalendarStatus): string {
-  switch (status) {
-    case "cancelled":
-      return "Annulé";
-    case "tentative":
-      return "Tentative";
-    default:
-      return "Confirmé";
-  }
-}
-
-/** Libellé français d'un statut de rappel. */
-export function reminderStatusLabel(status: ReminderStatus): string {
-  switch (status) {
-    case "done":
-      return "Terminé";
-    case "cancelled":
-      return "Annulé";
-    default:
-      return "À faire";
-  }
-}
-
-/** Libellé d'échéance d'un rappel (date longue + heure, fuseau d'origine). */
-export function reminderDueLabel(reminder: {
-  dueDate: string | null;
-  dueTime: string | null;
-  dueTimeZone: string | null;
-}): string | null {
-  if (!reminder.dueDate) return null;
-  const date = new Date(`${reminder.dueDate}T12:00:00.000Z`);
-  const long = new Intl.DateTimeFormat("fr-FR", {
-    timeZone: "UTC",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(date);
-  const time = reminder.dueTime && reminder.dueTimeZone ? ` à ${reminder.dueTime}` : "";
-  return `${long}${time}`;
 }
 
 export type { EventTimePoint };

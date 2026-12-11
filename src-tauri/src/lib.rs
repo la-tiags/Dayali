@@ -110,12 +110,9 @@ pub fn run() {
             commands::vault::vault_open,
             commands::vault::vault_create,
             commands::vault::vault_close,
-            commands::vault::vault_info,
             commands::config::config_get,
             commands::config::config_patch,
             commands::machine::machine_local_get,
-            commands::machine::machine_local_state_get,
-            commands::machine::machine_local_state_patch,
             commands::day::day_state_get,
             commands::day::day_start,
             commands::day::day_mark_late_night_shown,
@@ -143,8 +140,6 @@ pub fn run() {
             commands::home_photo::home_photo_unsplash,
             commands::home_photo::home_photo_seen_list,
             commands::home_photo::home_photo_seen_record,
-            commands::app::app_paths,
-            commands::app::app_version,
             commands::app::system_accent_color,
         ])
         .run(tauri::generate_context!())

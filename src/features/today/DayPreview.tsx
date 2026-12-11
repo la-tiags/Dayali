@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo } from "react";
 import { Button } from "../../components/ui/Button";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { compareAgendaItems, eventsOnDate } from "../../lib/agenda";
 import type { CalendarItem, Reminder } from "../../lib/contracts/types";
 import { type DayaliError, userMessage } from "../../lib/ipc/errors";
@@ -217,9 +218,11 @@ export function DayPreview({
             Rappels du jour
           </h2>
           {remindersStatus === "loading" || remindersStatus === "idle" ? (
-            <p className={styles.note} role="status">
-              Chargement des rappels…
-            </p>
+            <DelayedStatus>
+              <p className={styles.note} role="status">
+                Chargement des rappels…
+              </p>
+            </DelayedStatus>
           ) : null}
           {remindersStatus === "error" ? (
             <div className={styles.errorBlock} role="alert">
@@ -267,9 +270,11 @@ export function DayPreview({
             </div>
           ) : null}
           {agendaStatus === "loading" || agendaStatus === "idle" ? (
-            <p className={styles.note} role="status">
-              Chargement de l'agenda…
-            </p>
+            <DelayedStatus>
+              <p className={styles.note} role="status">
+                Chargement de l'agenda…
+              </p>
+            </DelayedStatus>
           ) : null}
           {agendaStatus === "error" ? (
             <div className={styles.errorBlock} role="alert">

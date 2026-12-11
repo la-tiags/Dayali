@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { Icon } from "../../components/ui/Icon";
 import {
   addDays,
@@ -257,7 +258,11 @@ export function CalendarWidget({
   return (
     <div className={styles.container} aria-busy={loading}>
       {adapted.kind === "incompatible" ? <p role="alert">{adapted.message}</p> : null}
-      {loading ? <p aria-live="polite">Chargement de l’agenda…</p> : null}
+      {loading ? (
+        <DelayedStatus>
+          <p aria-live="polite">Chargement de l’agenda…</p>
+        </DelayedStatus>
+      ) : null}
       {error ? <p role="alert">Erreur : {error}</p> : null}
       {warnings.length > 0 ? (
         <div role="status" aria-label="Avertissements agenda">

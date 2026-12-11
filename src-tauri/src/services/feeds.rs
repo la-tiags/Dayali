@@ -464,7 +464,7 @@ pub async fn refresh(
     let client = client()?;
     for feed in feeds
         .iter()
-        .filter(|feed| only.map_or(true, |id| id == feed.id))
+        .filter(|feed| only.is_none_or(|id| id == feed.id))
     {
         fetch_into_cache(&client, Path::new(&paths.cache_dir), feed).await;
     }

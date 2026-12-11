@@ -2,6 +2,7 @@ import type { FormEvent } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../components/ui/Button";
+import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { Icon } from "../../components/ui/Icon";
 import {
   addDays,
@@ -1183,7 +1184,7 @@ export function CalendarScreen({
             Agenda
           </h1>
           <p className={styles.meta}>
-            {loading ? "Chargement de l'agenda…" : countLabel(agenda.items.length, "événement")}
+            {loading ? null : countLabel(agenda.items.length, "événement")}
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -1649,9 +1650,11 @@ export function CalendarScreen({
 
       <section className={styles.listSection} aria-labelledby="calendar-list-title">
         {loading && agenda.items.length === 0 ? (
-          <p className={styles.empty} role="status" aria-live="polite">
-            Chargement des événements…
-          </p>
+          <DelayedStatus>
+            <p className={styles.empty} role="status" aria-live="polite">
+              Chargement des événements…
+            </p>
+          </DelayedStatus>
         ) : viewMode === "list" &&
           (groups.length === 0 || groups.every((g) => g.items.length === 0)) ? (
           <div className={styles.empty} role="status">

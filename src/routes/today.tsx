@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { photoOfTheDay } from "../assets/home/photos";
+import { DelayedStatus } from "../components/ui/DelayedStatus";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import type { CarryOverDecision } from "../features/today/CarryOverActions";
 import { TodayScreen } from "../features/today/TodayScreen";
@@ -225,7 +226,9 @@ export function TodayRoute() {
   if (!config || !dayState || !logicalDate) {
     return (
       <main>
-        <p role="status">Chargement de l'accueil…</p>
+        <DelayedStatus>
+          <p role="status">Chargement de l'accueil…</p>
+        </DelayedStatus>
       </main>
     );
   }

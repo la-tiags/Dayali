@@ -252,6 +252,6 @@ mod tests {
             record(&root, MACHINE_A, &format!("p{index}"), "2026-11-20").unwrap();
         }
         assert_eq!(seen_ids(&root).len(), 3);
-        assert!(MAX_SEEN_PER_MACHINE >= 20_000);
+        const { assert!(MAX_SEEN_PER_MACHINE >= 20_000) };
     }
 }

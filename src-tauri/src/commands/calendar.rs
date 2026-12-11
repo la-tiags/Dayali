@@ -9,9 +9,7 @@ use super::time_zone;
 use crate::app_state::AppState;
 use crate::commands::vault_ids;
 use crate::error::DayaliError;
-use crate::models::calendar::{
-    CalendarFeed, CalendarItem, CalendarListResult, FeedAddInput, LocalCalendarEvent,
-};
+use crate::models::calendar::{CalendarFeed, CalendarListResult, FeedAddInput, LocalCalendarEvent};
 use crate::models::common::FileRef;
 use crate::models::feed_notes::{FeedNote, FeedNotesResult};
 use crate::services::calendar as svc;
@@ -33,7 +31,7 @@ fn import_feed_stub() -> Result<crate::models::calendar::FeedStatus, DayaliError
 /// Mapping Tauri : `calendar_list` ← `invoke("calendar_list", { from, to })`
 ///
 /// Agenda local + calendriers abonnés (lus dans le cache : jamais de réseau ici).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_list(
     state: State<'_, AppState>,
     from: String,
@@ -51,22 +49,8 @@ pub fn calendar_list(
     })
 }
 
-fn calendar_list_from_root(
-    root: &std::path::Path,
-    fallback_tz: &str,
-    from: &str,
-    to: &str,
-    display_tz: chrono_tz::Tz,
-) -> Result<CalendarListResult, DayaliError> {
-    let (items, warnings) = svc::list_window(root, fallback_tz, from, to, display_tz)?;
-    Ok(CalendarListResult {
-        items: items.into_iter().map(CalendarItem::Local).collect(),
-        warnings,
-    })
-}
-
 /// Calendriers auxquels l'utilisateur est abonné (par URL), avec leur état de synchronisation.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_feed_list(state: State<'_, AppState>) -> Result<Vec<CalendarFeed>, DayaliError> {
     feeds::list(&state.paths)
 }
@@ -101,7 +85,7 @@ pub async fn calendar_feed_refresh(
 }
 
 /// Mapping Tauri : `calendar_save` ← `invoke("calendar_save", { event, expected? })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_save(
     state: State<'_, AppState>,
     event: LocalCalendarEvent,
@@ -121,7 +105,7 @@ pub fn calendar_save(
 }
 
 /// Mapping Tauri : `calendar_delete` ← `invoke("calendar_delete", { eventId, expected })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_delete(
     state: State<'_, AppState>,
     event_id: String,
@@ -133,7 +117,7 @@ pub fn calendar_delete(
 }
 
 /// Mapping Tauri : `calendar_file_ref` ← `invoke("calendar_file_ref", { id })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_file_ref(state: State<'_, AppState>, id: String) -> Result<FileRef, DayaliError> {
     let (root, _) = vault_ids(&state)?;
     svc::get_file_ref(&root, &id)
@@ -141,14 +125,14 @@ pub fn calendar_file_ref(state: State<'_, AppState>, id: String) -> Result<FileR
 
 /// Notes personnelles des occurrences de flux : elles vivent dans le vault, pas
 /// dans le cache du calendrier externe (lecture seule).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_feed_note_list(state: State<'_, AppState>) -> Result<FeedNotesResult, DayaliError> {
     let (root, _) = vault_ids(&state)?;
     feed_notes::list(&root)
 }
 
 /// Mapping Tauri : `calendar_feed_note_save` ← `{ note, expected? }`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_feed_note_save(
     state: State<'_, AppState>,
     note: FeedNote,
@@ -160,7 +144,7 @@ pub fn calendar_feed_note_save(
 }
 
 /// Mapping Tauri : `calendar_feed_note_delete` ← `{ key, expected }`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calendar_feed_note_delete(
     state: State<'_, AppState>,
     key: String,
@@ -196,7 +180,7 @@ mod tests {
     #[test]
     fn calendar_list_maps_window_and_returns_items_and_warnings() {
         let root = tempfile::tempdir().unwrap();
-        let result = calendar_list_from_root(
+        let (items, warnings) = svc::list_window(
             root.path(),
             "UTC",
             "2026-10-27",
@@ -204,22 +188,23 @@ mod tests {
             chrono_tz::UTC,
         )
         .unwrap();
-        assert!(result.items.is_empty());
-        assert!(result.warnings.is_empty());
-        assert!(serde_json::to_value(&result)
-            .unwrap()
-            .get("items")
-            .is_some());
-        assert!(serde_json::to_value(&result)
-            .unwrap()
-            .get("warnings")
-            .is_some());
+        assert!(items.is_empty());
+        assert!(warnings.is_empty());
+
+        // La forme sérialisée du résultat reste celle que lit le front.
+        let result = CalendarListResult {
+            items: feeds::merge_items(items, Vec::new(), chrono_tz::UTC),
+            warnings,
+        };
+        let json = serde_json::to_value(&result).unwrap();
+        assert!(json.get("items").is_some());
+        assert!(json.get("warnings").is_some());
     }
 
     #[test]
     fn calendar_list_rejects_inverted_window() {
         let root = tempfile::tempdir().unwrap();
-        let error = calendar_list_from_root(
+        let error = svc::list_window(
             root.path(),
             "UTC",
             "2026-10-28",

@@ -26,7 +26,7 @@ use crate::services::machine as machine_svc;
 use crate::services::reminders as svc;
 
 /// Mapping Tauri : `reminder_list` ← `invoke("reminder_list", { filter? })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_list(
     state: State<'_, AppState>,
     filter: Option<RemindersFilter>,
@@ -52,7 +52,7 @@ fn reminder_list_from_root(
 }
 
 /// Mapping Tauri : `reminder_save` ← `invoke("reminder_save", { reminder, expected? })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_save(
     state: State<'_, AppState>,
     reminder: Reminder,
@@ -70,7 +70,7 @@ pub fn reminder_save(
 }
 
 /// Mapping Tauri : `reminder_delete` ← `invoke("reminder_delete", { id, expected })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_delete(
     state: State<'_, AppState>,
     id: String,
@@ -85,7 +85,7 @@ pub fn reminder_delete(
 ///
 /// Peut créer la liste par défaut « À faire » : c'est une écriture, donc le
 /// verrou est pris même si l'appel est en lecture la plupart du temps.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_list_defs(state: State<'_, AppState>) -> Result<Vec<ReminderList>, DayaliError> {
     let _guard = state.lock_writes()?;
     let (root, machine_id) = vault_ids(&state)?;
@@ -93,7 +93,7 @@ pub fn reminder_list_defs(state: State<'_, AppState>) -> Result<Vec<ReminderList
 }
 
 /// Mapping Tauri : `reminder_list_save` ← `invoke("reminder_list_save", { list, expected? })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_list_save(
     state: State<'_, AppState>,
     list: ReminderList,
@@ -105,7 +105,7 @@ pub fn reminder_list_save(
 }
 
 /// Mapping Tauri : `reminder_list_delete` ← `invoke("reminder_list_delete", { id, expected })`
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_list_delete(
     state: State<'_, AppState>,
     id: String,
@@ -116,7 +116,7 @@ pub fn reminder_list_delete(
     svc::list_delete(&root, &id, &expected, Utc::now())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_report(
     state: State<'_, AppState>,
     reminder_id: String,
@@ -145,7 +145,7 @@ pub fn reminder_report(
 ///
 /// Lecture seule : l'UI récupère le hash courant pour le fournir à
 /// `reminder_delete`, sans dépendre d'une révision de `config.json`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reminder_file_ref(state: State<'_, AppState>, id: String) -> Result<FileRef, DayaliError> {
     let (root, _) = vault_ids(&state)?;
     svc::get_file_ref(&root, &id)

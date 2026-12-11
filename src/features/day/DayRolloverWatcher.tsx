@@ -9,7 +9,7 @@ import { useAppStore } from "../../stores/app.store";
 const TICK_MS = 15_000;
 
 /** Route du bilan du soir : on ne l'interrompt jamais pour changer de journée. */
-export const END_OF_DAY_PATH = "/end-of-day";
+const END_OF_DAY_PATH = "/end-of-day";
 
 /** Écran sur lequel la nouvelle journée s'ouvre : l'accueil, ou le dashboard si l'accueil est désactivé. */
 export function rolloverTarget(dashboardOnLaunch: boolean): string {

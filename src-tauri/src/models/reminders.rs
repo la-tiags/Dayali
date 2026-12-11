@@ -30,6 +30,8 @@ pub enum ReminderStatus {
     Unknown(String),
 }
 
+// `serialize_with` de serde impose la signature `fn(&String, S)` : `&str` ne compilerait pas.
+#[allow(clippy::ptr_arg)]
 fn serialize_unknown<S>(value: &String, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,

@@ -106,10 +106,6 @@ impl AppState {
         Ok(())
     }
 
-    pub fn vault_info(&self) -> Result<VaultInfo, DayaliError> {
-        self.with_vault(|vault| Ok(vault.info()))
-    }
-
     pub fn with_vault<T>(
         &self,
         action: impl FnOnce(&OpenVault) -> Result<T, DayaliError>,
@@ -131,10 +127,6 @@ impl AppState {
             .map_err(|_| DayaliError::internal("état du vault empoisonné"))?;
         *guard = vault;
         Ok(())
-    }
-
-    pub fn app_version(&self) -> &'static str {
-        env!("CARGO_PKG_VERSION")
     }
 }
 
@@ -176,7 +168,7 @@ mod tests {
     fn vault_is_absent_until_replaced_and_cleared() {
         let state = state(LocalSlot::Ready(local()));
         assert_eq!(
-            state.vault_info().unwrap_err().code,
+            state.with_vault(|vault| Ok(vault.info())).unwrap_err().code,
             crate::error::ErrorCode::VaultNotOpen
         );
 
@@ -189,13 +181,13 @@ mod tests {
                 config_revision: "a".repeat(64),
             }))
             .unwrap();
-        let info = state.vault_info().unwrap();
+        let info = state.with_vault(|vault| Ok(vault.info())).unwrap();
         assert_eq!(info.machine_id, local().machine_id);
         assert_eq!(info.root, "/tmp/vault");
 
         state.replace_vault(None).unwrap();
         assert_eq!(
-            state.vault_info().unwrap_err().code,
+            state.with_vault(|vault| Ok(vault.info())).unwrap_err().code,
             crate::error::ErrorCode::VaultNotOpen
         );
     }

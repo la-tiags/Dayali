@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
+import { DelayedStatus } from "../components/ui/DelayedStatus";
 import { StatusBanners } from "../components/ui/StatusBanners";
 import {
   type AddWidgetTarget,
@@ -254,7 +255,9 @@ export function DashboardRoute() {
   if (!vault || !config || !dayState || !logicalDate) {
     return (
       <main>
-        <p role="status">Chargement du dashboard…</p>
+        <DelayedStatus>
+          <p role="status">Chargement du dashboard…</p>
+        </DelayedStatus>
       </main>
     );
   }
