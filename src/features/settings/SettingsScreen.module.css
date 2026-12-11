@@ -207,3 +207,22 @@
   font-size: var(--text-sm);
   color: var(--color-text-faint);
 }
+
+/* Session web : verrouiller / se déconnecter (coquille companion). */
+.sessionActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Téléphone : cartes moins rembourrées, sélecteurs à cible tactile. */
+@media (width <= 48rem) {
+  .card {
+    padding: var(--space-4);
+  }
+
+  .notificationSelect {
+    height: var(--control-h);
+    font-size: 1rem;
+  }
+}

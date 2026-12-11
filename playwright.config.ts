@@ -30,5 +30,14 @@ export default defineConfig({
         viewport: { width: 900, height: 640 },
       },
     },
+    {
+      // Téléphone : navigation basse (≤ 48 rem), cibles tactiles, dashboard
+      // en colonne. Même moteur WebKit que les autres projets.
+      name: "webkit-mobile",
+      use: {
+        ...devices["iPhone 14"],
+        viewport: { width: 390, height: 844 },
+      },
+    },
   ],
 });

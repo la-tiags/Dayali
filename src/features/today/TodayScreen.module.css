@@ -713,3 +713,23 @@
   color: var(--color-danger);
   font-size: 0.875rem;
 }
+
+/* Téléphone : panneaux moins rembourrés, action principale pleine largeur utile. */
+@media (width <= 48rem) {
+  .panel {
+    padding: var(--space-4);
+  }
+
+  .primaryAction {
+    min-width: min(15rem, 100%);
+  }
+
+  .carryDateInput {
+    min-height: var(--control-h);
+    font-size: 1rem;
+  }
+
+  .creditLink {
+    padding-block: var(--space-2);
+  }
+}

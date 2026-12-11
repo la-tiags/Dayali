@@ -21,3 +21,25 @@ export function setWebShell(value: boolean): void {
 export function isWebShell(): boolean {
   return webShell;
 }
+
+/**
+ * Actions de session de la coquille web (verrouiller, se déconnecter) :
+ * elles n'existent pas dans l'interface bureau, la coquille companion les
+ * enregistre au déverrouillage et les retire au démontage. L'écran Réglages
+ * les expose dans une section « Session » quand elles sont présentes —
+ * remplace l'ancienne barre flottante de la coquille (tranche responsive).
+ */
+export interface WebShellActions {
+  onLock: () => void;
+  onSignOut: () => void;
+}
+
+let webShellActions: WebShellActions | null = null;
+
+export function setWebShellActions(actions: WebShellActions | null): void {
+  webShellActions = actions;
+}
+
+export function getWebShellActions(): WebShellActions | null {
+  return webShellActions;
+}

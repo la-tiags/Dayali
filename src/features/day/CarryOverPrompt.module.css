@@ -109,3 +109,10 @@
   gap: var(--space-2);
   margin-left: auto;
 }
+
+/* Téléphone : dialogue moins rembourré, actions empilées pleine largeur. */
+@media (width <= 48rem) {
+  .panel {
+    padding: var(--space-4);
+  }
+}

@@ -119,6 +119,19 @@
 }
 
 /*
+ * Téléphone (≤ 48 rem = 768 px, sous la tablette portrait) : les contrôles
+ * passent à la cible tactile de 44 px (2,75 rem), les denses à 40 px. Un seul
+ * levier — boutons, champs et liens de navigation suivent via les jetons.
+ * Bénéficie aussi aux fenêtres bureau étroites.
+ */
+@media (width <= 48rem) {
+  :root {
+    --control-h: 2.75rem;
+    --control-h-sm: 2.5rem;
+  }
+}
+
+/*
  * Thème automatique : aucune préférence explicite dans la config, le CSS suit
  * macOS (`prefers-color-scheme`). `AppearanceSync` retire `data-scheme` dans ce
  * cas, ce qui laisse cette règle s'appliquer sans flash au démarrage.

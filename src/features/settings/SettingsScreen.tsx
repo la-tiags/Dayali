@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { SettingToggle } from "../../components/ui/SettingToggle";
-import { isWebShell } from "../../lib/capabilities";
+import { getWebShellActions, isWebShell } from "../../lib/capabilities";
 import type { NotificationSettings as NotificationSettingsValue } from "../../lib/notifications";
 import {
   ACCENT_GROUPS,
@@ -66,12 +66,16 @@ export function SettingsScreen({
   const syncSectionId = useId();
   const notificationsSectionId = useId();
   const updatesSectionId = useId();
+  const sessionSectionId = useId();
   const aboutSectionId = useId();
   const launchToggleId = useId();
   // Coquille web : vault local, flux ICS, liaison de synchro, notifications
   // natives et mises à jour n'ont pas d'équivalent navigateur — sections
   // masquées plutôt que simulées (docs/DAYALI-COMPAGNON.md §12.8).
   const web = isWebShell();
+  // Actions de session enregistrées par la coquille web (verrouiller, se
+  // déconnecter) : absentes sur bureau, où elles n'ont pas de sens.
+  const webActions = web ? getWebShellActions() : null;
 
   return (
     <section className={styles.screen} aria-labelledby={titleId}>
@@ -236,6 +240,26 @@ export function SettingsScreen({
           </section>
         </>
       )}
+
+      {webActions ? (
+        <section className={styles.card} aria-labelledby={sessionSectionId}>
+          <h2 className={styles.sectionTitle} id={sessionSectionId}>
+            Session
+          </h2>
+          <p className={styles.hint}>
+            Verrouiller oublie la clé de chiffrement sur cet appareil : la phrase de passe sera
+            redemandée, la session reste ouverte. Se déconnecter ferme aussi la session du compte.
+          </p>
+          <div className={styles.sessionActions}>
+            <Button variant="secondary" onClick={webActions.onLock}>
+              Verrouiller
+            </Button>
+            <Button variant="ghost" onClick={webActions.onSignOut}>
+              Se déconnecter
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       <section className={styles.card} aria-labelledby={aboutSectionId}>
         <h2 className={styles.sectionTitle} id={aboutSectionId}>

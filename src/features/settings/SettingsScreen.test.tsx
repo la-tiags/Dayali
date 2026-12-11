@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setWebShell, setWebShellActions } from "../../lib/capabilities";
 import { configureIpc, resetIpc } from "../../lib/ipc";
 import { createMockIpc } from "../../lib/ipc/mock";
 import { SettingsScreen } from "./SettingsScreen";
@@ -24,6 +25,8 @@ describe("SettingsScreen", () => {
   beforeEach(() => {
     resetIpc();
     configureIpc(createMockIpc());
+    setWebShell(false);
+    setWebShellActions(null);
   });
 
   it("affiche le titre, le vault actuel, les réglages et les crédits", () => {
@@ -131,5 +134,29 @@ describe("SettingsScreen", () => {
 
     expect(screen.getByRole("button", { name: "Braise" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Suivre la couleur du système" })).toBeChecked();
+  });
+
+  it("coquille web : section Session avec verrouiller et se déconnecter", async () => {
+    const user = userEvent.setup();
+    const onLock = vi.fn();
+    const onSignOut = vi.fn();
+    setWebShell(true);
+    setWebShellActions({ onLock, onSignOut });
+    renderSettings();
+
+    expect(screen.getByRole("heading", { name: "Session" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Vault actuel" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Verrouiller" }));
+    expect(onLock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Se déconnecter" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("bureau : pas de section Session", () => {
+    renderSettings();
+
+    expect(screen.queryByRole("heading", { name: "Session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Verrouiller" })).not.toBeInTheDocument();
   });
 });

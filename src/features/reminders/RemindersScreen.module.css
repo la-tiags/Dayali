@@ -580,3 +580,67 @@
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-hairline);
 }
+
+/*
+ * Téléphone : lignes et contrôles à cible tactile ≥ 44 px, champs à 16 px
+ * (en dessous, iOS zoome au focus). Le ⓘ est déjà toujours visible sans
+ * survol ; il grandit ici.
+ */
+@media (width <= 48rem) {
+  .listSection {
+    padding: var(--space-3);
+  }
+
+  .quickInput {
+    min-height: var(--control-h);
+    font-size: 1rem;
+  }
+
+  .quickMetaInput,
+  .input,
+  .textarea,
+  .listInput {
+    font-size: 1rem;
+  }
+
+  .listInput {
+    height: var(--control-h);
+  }
+
+  .item {
+    min-height: 3rem;
+    padding: 0 var(--space-1);
+  }
+
+  .checkbox {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .titleInput {
+    padding-block: var(--space-2);
+    font-size: 1rem;
+  }
+
+  .infoButton {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .rowMeta {
+    gap: var(--space-2);
+  }
+
+  .addTodayButton {
+    min-height: 2.25rem;
+    padding: 0 var(--space-2);
+  }
+
+  .completedToggle {
+    min-height: var(--control-h);
+  }
+
+  .advancedPanel {
+    padding: var(--space-4);
+  }
+}

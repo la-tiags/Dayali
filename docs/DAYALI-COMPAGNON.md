@@ -974,3 +974,48 @@ agenda n'existe pas encore et n'a pas été inventé ici.
 6. **Inviter** seulement après les étapes 1 à 5. Rappeler à chaque invité
    : phrase de passe + phrase de secours perdues = copie synchronisée
    illisible, personne ne peut la récupérer.
+
+### 12.10 Tranche responsive mobile — navigation basse + dashboard téléphone (2026-12-11)
+
+Choix de Tiago : rendre l'interface partagée vraiment utilisable au
+téléphone, sans UI séparée. Principe : **breakpoints CSS d'abord** (ils
+bénéficient aussi aux fenêtres bureau étroites), drapeau de capacité web
+uniquement pour ce qui est web-only.
+
+**Breakpoint téléphone : ≤ 48 rem (768 px)**, sous la tablette portrait,
+aligné sur l'effondrement existant de la grille d'accueil. Au-dessus, rien
+ne change : rail d'icônes 72 px jusqu'à 900 px, sidebar complète au-delà.
+
+- **Navigation basse** (`AppShell`) : sous 48 rem, le rail devient une
+  barre basse fixe, 6 entrées icône + libellé (Aujourd'hui, Dashboard,
+  Agenda, Rappels, Fin de journée, Réglages), cibles ≥ 44 px, état actif
+  accent + filet supérieur, `safe-area-inset-bottom` respectée, contenu
+  dégagé d'autant. Libellé court « Aujourd'hui » + icône soleil en
+  téléphone, « Démarrage de journée » + flèche au-dessus. Nom/changement
+  de vault hors barre (Réglages sur bureau, sans objet sur le web).
+  Aujourd'hui et Fin de journée restent des écrans plein cadre hors
+  coquille, sans barre — rituels immersifs assumés.
+- **Verrouiller / Se déconnecter** : la barre flottante de la coquille
+  (§12.8) est supprimée. La coquille enregistre ses actions de session
+  (`setWebShellActions`, `src/lib/capabilities.ts`) et l'écran Réglages
+  les expose dans une section « Session », web uniquement.
+- **Cibles tactiles** : un seul levier dans les jetons — sous 48 rem,
+  `--control-h` passe à 2,75 rem (44 px) et `--control-h-sm` à 2,5 rem ;
+  boutons, champs et navigation suivent. Corrections ciblées en plus :
+  lignes de rappels et case à cocher, ⓘ, flèches et jours de l'agenda,
+  commutateurs Réglages, lignes de widgets, liens de la coquille
+  (auth/déverrouillage). Champs de saisie à 16 px en téléphone (en
+  dessous, iOS zoome au focus).
+- **Dashboard** : colonne unique déjà acquise à 56,25 rem ; en téléphone
+  les cartes perdent leur hauteur minimale forcée (12 rem), les listes de
+  widgets plafonnent à 16 rem avec défilement interne, paddings réduits.
+- **Agenda** : gouttière horaire de la vue jour réduite (56 → 44 px,
+  couche d'événements alignée), vue mois compacte (semaines ≥ 5,5 rem au
+  lieu de 8), vue année en colonne unique, jours tactiles. La vue
+  multi-jours garde sa gouttière de 56 px (fixée en style inline) et son
+  défilement horizontal propre.
+- **Playwright** : projet `webkit-mobile` 390×844 ajouté à la suite de
+  captures (mêmes écrans, suffixe `-390x844`, contrôles axe inclus). Non
+  exécuté dans la VM de développement (navigateurs absents) : à lancer
+  sur le Mac (`pnpm screenshots`) pour produire les captures et valider
+  l'accessibilité mobile en vrai navigateur.

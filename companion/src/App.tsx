@@ -1,7 +1,7 @@
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useState } from "react";
 import { App as DesktopApp } from "@/app/App";
-import { setWebShell } from "@/lib/capabilities";
+import { setWebShell, setWebShellActions } from "@/lib/capabilities";
 import { configureIpc } from "@/lib/ipc";
 import { resetAppStore } from "@/stores/app.store";
 import { AuthScreens } from "./features/AuthScreens";
@@ -52,29 +52,21 @@ function UnlockedShell({
       }),
     );
     setWebShell(true);
+    // Verrouiller / se déconnecter vivent dans les Réglages de l'UI partagée
+    // (section Session) plutôt que dans une barre flottante de la coquille.
+    setWebShellActions({ onLock, onSignOut });
     return null;
   });
   useEffect(
     () => () => {
       configureIpc(null);
       setWebShell(false);
+      setWebShellActions(null);
       resetAppStore();
     },
     [],
   );
-  return (
-    <>
-      <DesktopApp />
-      <div className="shell-bar">
-        <button type="button" className="button button-ghost" onClick={onLock}>
-          Verrouiller
-        </button>
-        <button type="button" className="button button-ghost" onClick={onSignOut}>
-          Se déconnecter
-        </button>
-      </div>
-    </>
-  );
+  return <DesktopApp />;
 }
 
 /**

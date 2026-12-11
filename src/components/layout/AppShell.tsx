@@ -53,7 +53,12 @@ export function AppShell({
             aria-label="Démarrage de journée"
           >
             <Icon name="arrowLeft" className={styles.backArrow} />
-            <span className={styles.backLabel}>Démarrage de journée</span>
+            {/* Navigation basse téléphone : soleil + libellé court (CSS ≤ 48 rem). */}
+            <Icon name="sun" className={styles.todayIcon} />
+            <span className={styles.backLabel}>
+              <span className={styles.backLabelLong}>Démarrage de journée</span>
+              <span className={styles.backLabelShort}>Aujourd'hui</span>
+            </span>
           </NavLink>
           {vaultName !== "Dayali" && (
             <div className={styles.vaultInfo}>

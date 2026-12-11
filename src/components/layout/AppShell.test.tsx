@@ -35,6 +35,8 @@ describe("AppShell (Sidebar)", () => {
     expect(screen.getByRole("link", { name: /rappels/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /fin de journée/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /réglages/i })).toBeInTheDocument();
+    // Libellé court de la navigation basse téléphone (affiché en CSS ≤ 48 rem).
+    expect(screen.getByText("Aujourd'hui")).toBeInTheDocument();
   });
 
   it("déclenche l'action de changement de vault", async () => {

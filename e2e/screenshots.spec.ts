@@ -78,7 +78,7 @@ function updateIndexMd(_outDir: string) {
   const today = new Date().toISOString().split("T")[0];
   const content = `# Captures d'écran de Dayali (docs/screenshots/)
 
-Ce dossier contient les captures d'écran de référence de l'application Dayali, générées automatiquement le ${today} par le script Playwright WebKit (résolutions 1280x800 et 900x640).
+Ce dossier contient les captures d'écran de référence de l'application Dayali, générées automatiquement le ${today} par le script Playwright WebKit (résolutions 1280x800, 900x640 et mobile 390x844 — suffixe \`-390x844\`, mêmes écrans).
 
 ## Liste des captures
 
@@ -113,8 +113,11 @@ pnpm screenshots
 
 test.describe("Dayali Screenshots & A11y Generation", () => {
   test("generate screenshots across viewports and check accessibility", async ({ page }, testInfo) => {
-    const is900 = testInfo.project.name.includes("900");
-    const suffix = is900 ? "-900x640" : "";
+    const suffix = testInfo.project.name.includes("900")
+      ? "-900x640"
+      : testInfo.project.name.includes("mobile")
+        ? "-390x844"
+        : "";
     const outDir = path.resolve("docs/screenshots");
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });

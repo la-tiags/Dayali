@@ -1497,3 +1497,100 @@ span.chipEvent {
 .formDeleteConfirm .confirmDetail {
   color: var(--color-text);
 }
+
+/*
+ * Téléphone : cibles tactiles ≥ 44 px sur la navigation et les jours,
+ * gouttière horaire réduite pour rendre de la largeur aux événements,
+ * vue mois compacte (les événements restent lisibles, la semaine ne fait
+ * plus 8 rem de haut par défaut), champs à 16 px anti-zoom iOS.
+ */
+@media (width <= 48rem) {
+  .viewToolbar {
+    padding: var(--space-2);
+  }
+
+  .periodTitle {
+    margin-left: var(--space-1);
+    font-size: var(--text-md);
+  }
+
+  .arrowButton {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .navArrowBtn {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .infoButton {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .dateCircleBtn {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .item {
+    padding: var(--space-3);
+  }
+
+  .input,
+  .textarea,
+  .feedNoteInput {
+    font-size: 1rem;
+  }
+
+  .checkboxRow input {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .formPanel,
+  .detailsPanel {
+    padding: var(--space-4);
+  }
+
+  /* Vue jour : gouttière réduite (la vue multi-jours la fixe en style inline). */
+  .timelineRow {
+    grid-template-columns: 2.75rem 1fr;
+  }
+
+  .gridEventsLayer {
+    inset-inline-start: 2.75rem;
+  }
+
+  .timelineGutter {
+    padding-inline: var(--space-1);
+  }
+
+  .monthGrid {
+    grid-auto-rows: minmax(5.5rem, auto);
+  }
+
+  .monthWeekdayCell {
+    padding: var(--space-1) 0;
+  }
+
+  .monthDayNumberBtn {
+    min-width: 2rem;
+    min-height: 2rem;
+    padding: var(--space-1);
+  }
+
+  .yearGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .yearMiniDayBtn,
+  .yearMiniEmptyDay {
+    height: 2.25rem;
+  }
+
+  .yearMonthTitleBtn {
+    min-height: 2.75rem;
+  }
+}

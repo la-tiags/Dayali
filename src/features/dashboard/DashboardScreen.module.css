@@ -469,3 +469,47 @@
 .endOfDayIcon {
   flex-shrink: 0;
 }
+
+/*
+ * Téléphone : colonne unique déjà acquise à 56,25 rem ; ici on retire la
+ * hauteur minimale des cartes (12 rem forçaient des widgets à moitié vides
+ * et des listes internes à défilement imbriqué) et on passe les contrôles
+ * secondaires à la cible tactile.
+ */
+@media (width <= 48rem) {
+  .card {
+    min-height: 0;
+    padding: var(--space-3);
+  }
+
+  .settings,
+  .statsCard {
+    padding: var(--space-3);
+  }
+
+  .statsCard {
+    gap: var(--space-2);
+  }
+
+  .statNumber {
+    font-size: 1.25rem;
+  }
+
+  .addMenuItem {
+    min-height: var(--control-h);
+  }
+
+  .listSelect {
+    min-height: var(--control-h);
+    font-size: 1rem;
+  }
+
+  .dismissButton {
+    min-height: var(--control-h);
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .invitationBanner {
+    padding: var(--space-3);
+  }
+}

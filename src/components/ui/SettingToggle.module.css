@@ -51,3 +51,19 @@
     flex-direction: column;
   }
 }
+
+/* Téléphone : cible tactile du commutateur et de sa ligne. */
+@media (width <= 48rem) {
+  .row {
+    padding: var(--space-3);
+  }
+
+  .control {
+    min-height: 2.75rem;
+  }
+
+  .input {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}

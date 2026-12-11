@@ -958,3 +958,27 @@
   justify-content: center;
   gap: var(--space-3);
 }
+
+/*
+ * Téléphone : l'écran est hors coquille (pas de navigation basse), la nav
+ * d'étapes fixe reste au-dessus de la zone sûre basse, boutons pleine
+ * largeur utile, champs à 16 px anti-zoom iOS.
+ */
+@media (width <= 48rem) {
+  .stepNav {
+    bottom: calc(clamp(1rem, 4vh, 2.25rem) + env(safe-area-inset-bottom));
+    width: calc(100% - 2 * var(--space-4));
+  }
+
+  .finishContainer button {
+    min-width: min(16rem, 100%);
+  }
+
+  .finishedScreen {
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .finishedBox {
+    padding: var(--space-4);
+  }
+}
