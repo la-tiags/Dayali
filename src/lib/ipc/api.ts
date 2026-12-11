@@ -205,19 +205,27 @@ export interface IpcApi {
   syncStatus(): Promise<SyncStatus>;
   /** Lie le vault (URL + clé anon + compte Supabase Auth). Refuse si déjà lié. */
   syncLink(input: SyncLinkInput): Promise<SyncStatus>;
-  /** Délie le vault (session du trousseau effacée, curseurs conservés). */
+  /** Délie le vault (session et clé d'appareil du trousseau effacées, curseurs conservés). */
   syncUnlink(): Promise<SyncStatus>;
   /** Échange complet : pull puis push des rappels. Refuse si le chiffrement est verrouillé. */
   syncNow(): Promise<SyncReport>;
   /** État du chiffrement E2E : non configuré (premier appareil), verrouillé ou déverrouillé. */
   syncEncryptionStatus(): Promise<SyncEncryptionStatus>;
-  /** Configuration initiale (premier appareil) : crée les clés, rend la phrase de secours une fois. */
-  syncSetupEncryption(passphrase: string): Promise<SyncEncryptionSetup>;
-  /** Déverrouille avec la phrase de passe. */
-  syncUnlock(passphrase: string): Promise<SyncEncryptionStatus>;
+  /**
+   * Configuration initiale (premier appareil) : crée les clés, rend la
+   * phrase de secours une fois. `rememberOnDevice` (opt-in, défaut
+   * `false`) mémorise la clé dans le trousseau de cet appareil.
+   */
+  syncSetupEncryption(passphrase: string, rememberOnDevice?: boolean): Promise<SyncEncryptionSetup>;
+  /** Déverrouille avec la phrase de passe (`rememberOnDevice` : opt-in §12.11). */
+  syncUnlock(passphrase: string, rememberOnDevice?: boolean): Promise<SyncEncryptionStatus>;
   /** Déverrouille avec la phrase de secours, nouvelle phrase de passe optionnelle. */
-  syncUnlockRecovery(phrase: string, newPassphrase?: string): Promise<SyncEncryptionStatus>;
-  /** Verrouille : efface la clé de la mémoire. */
+  syncUnlockRecovery(
+    phrase: string,
+    newPassphrase?: string,
+    rememberOnDevice?: boolean,
+  ): Promise<SyncEncryptionStatus>;
+  /** Verrouille : efface la clé de la mémoire et du trousseau de l'appareil. */
   syncLock(): Promise<SyncStatus>;
 
   // Photo d'accueil Unsplash (mode en ligne optionnel). La clé de l'app reste en Rust.

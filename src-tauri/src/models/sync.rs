@@ -94,9 +94,15 @@ pub struct SyncStatus {
     /// doit s'y reconnecter.
     pub session_present: bool,
     /// `true` si la clé de chiffrement E2E est déverrouillée en mémoire sur
-    /// cette machine (jamais persistée : voir §12.5 de la doc). Sans elle,
-    /// `sync_now` refuse plutôt que d'envoyer du clair.
+    /// cette machine. Sans elle, `sync_now` refuse plutôt que d'envoyer du
+    /// clair.
     pub encryption_unlocked: bool,
+    /// `true` si l'opt-in « Rester déverrouillé sur cet appareil » est
+    /// actif : clé mémorisée dans le trousseau système de cette machine,
+    /// liée au couple vault + compte (§12.11 de la doc). Décoché par
+    /// défaut ; verrouillage/déliaison/changement de vault ou de compte
+    /// suppriment l'entrée.
+    pub encryption_remembered: bool,
     /// Dernière synchro réussie (fin de `sync_now`), `null` si jamais.
     pub last_synced_at: Option<String>,
     /// Nombre de rappels connus à distance au dernier échange.

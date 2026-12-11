@@ -659,9 +659,11 @@ l'implémentation bureau du 2026-12-11, selon la procédure §12.9.
   (octets bruts) est l'entrée de dérivation, pas la phrase elle-même.
 - **Déverrouillage** : phrase de passe, ou phrase de secours suivie d'une
   proposition de nouvelle phrase de passe (ré-enveloppement, enveloppe de
-  secours inchangée). Clé déverrouillée **en mémoire seulement** dans cette
-  tranche — pas d'IndexedDB ; le cache appareil pour le déchiffrage par le
-  service worker (notifications push avec titre) viendra en phase 3.
+  secours inchangée). Clé déverrouillée **en mémoire seulement** par
+  défaut ; l'opt-in « Rester déverrouillé sur cet appareil » (§12.11)
+  peut la mémoriser dans IndexedDB sous forme non extractible. Le cache
+  appareil pour le déchiffrage par le service worker (notifications push
+  avec titre) viendra en phase 3.
 - Perte phrase de passe + phrase de secours = copie synchronisée
   illisible, pour tout le monde, opérateur compris. Le vault bureau reste
   lisible en local ; les utilisateurs 100 % web jouent tout ou rien.
@@ -729,7 +731,8 @@ levée du gel en §12.9.
   posture produit (recommandé : défaut, vu la motivation opérateur).
 - Plafond anti-abus sur la longueur des titres stockés (voir §12.3).
 - Cache appareil de la clé pour le service worker (phase 3, push) :
-  compromis sécurité/confort à documenter le moment venu.
+  compromis sécurité/confort à documenter le moment venu. (L'opt-in
+  « rester déverrouillé » par appareil, lui, est tranché en §12.11.)
 
 ### 12.7 Phase 2 tranche 2 — vecteurs inter-langages + écriture PWA
 
@@ -915,15 +918,16 @@ l'enveloppe phrase de passe), *déverrouillé* (verrouillage explicite
 possible). Erreurs distinctes : mauvaise phrase (`E_UNAUTHORIZED`,
 message dédié) ≠ erreur réseau (`E_NETWORK`).
 
-**Stockage de la clé de données : mémoire seule, jamais persistée** (ni
-disque, ni trousseau). Choix assumé : la session au trousseau donne déjà
-accès aux chiffrés ; y mettre aussi la clé ferait qu'une compromission du
-trousseau = données en clair, sans phrase de passe. Prix : phrase de
-passe redemandée à chaque lancement, synchronisation manuelle tant que
-verrouillé (cohérent avec la PWA, déverrouillage en mémoire seule).
-La clé est effacée à la déliaison, à la reconnexion, au changement et à
-la fermeture du vault, et ne vaut que pour le couple (vault, compte)
-déverrouillé.
+**Stockage de la clé de données : mémoire seule par défaut, jamais
+persistée** (ni disque, ni trousseau) sans l'opt-in explicite de §12.11.
+Choix assumé : la session au trousseau donne déjà accès aux chiffrés ; y
+mettre aussi la clé ferait qu'une compromission du trousseau = données
+en clair, sans phrase de passe. Prix du défaut strict : phrase de passe
+redemandée à chaque lancement, synchronisation manuelle tant que
+verrouillé (cohérent avec la PWA). La clé mémoire est effacée à la
+déliaison, à la reconnexion, au changement et à la fermeture du vault,
+et ne vaut que pour le couple (vault, compte) déverrouillé ; §12.11
+décrit l'exception opt-in par appareil et ses suppressions.
 
 **Moteur de synchro** : `sync_once` exige la clé déverrouillée — il
 n'existe pas de chemin d'échange en clair ; la commande `sync_now` refuse
@@ -1019,3 +1023,87 @@ ne change : rail d'icônes 72 px jusqu'à 900 px, sidebar complète au-delà.
   exécuté dans la VM de développement (navigateurs absents) : à lancer
   sur le Mac (`pnpm screenshots`) pour produire les captures et valider
   l'accessibilité mobile en vrai navigateur.
+
+### 12.11 « Rester déverrouillé sur cet appareil » — opt-in par appareil (2026-12-11)
+
+Décision de Tiago (2026-12-11) : taper la phrase de passe à chaque
+lancement est trop contraignant au quotidien. Il choisit une option
+**par appareil, décochée par défaut**, plutôt que le strict actuel
+partout ou la passkey biométrique (toujours possible en phase 3).
+Sans cocher la case, le comportement strict historique est
+**strictement inchangé** : clé en mémoire seule, phrase redemandée à
+chaque chargement/lancement, rien de nouveau stocké.
+
+**Case et avertissement.** « Rester déverrouillé sur cet appareil »,
+décochée par défaut, sur l'écran de déverrouillage web (phrase de passe,
+phrase de secours, nouvelle phrase après récupération), à la création
+des clés web, et dans Réglages → Synchronisation au bureau
+(configuration, déverrouillage, récupération). Avertissement toujours
+visible, en mots simples : *toute personne ayant accès à cet appareil
+déverrouillé pourra lire les données, sans phrase de passe* — à ne
+cocher que sur un appareil personnel protégé.
+
+**Mécanisme web (PWA).** La clé de données elle-même, convertie en
+`CryptoKey` AES-256-GCM **non extractible**, stockée telle quelle dans
+IndexedDB (structured clone, `companion/src/lib/device-key.ts`). Pas
+d'enveloppe par clé d'appareil : elle vivrait dans la même IndexedDB,
+accessible au même code de la même origine — indirection sans gain,
+forme directe plus simple et plus honnête. Entrée indexée par `userId`
+(un autre compte sur le même navigateur ne bénéficie jamais du
+déverrouillage du premier), liée à l'empreinte SHA-256 des enveloppes
+`user_keys` courantes et protégée par une valeur de contrôle chiffrée.
+Au chargement : session valide + entrée valide = entrée directe sans
+phrase de passe. **Verrouiller supprime l'entrée ; se déconnecter aussi**
+(y compris déconnexion depuis un autre onglet). Changement de phrase
+de passe ou récupération : l'entrée est réécrite avec la nouvelle
+empreinte si la case est cochée, supprimée sinon. Phrase changée sur un
+autre appareil, clés recréées, enregistrement disparu, entrée corrompue
+ou altérée : empreinte/contrôle incohérents = entrée supprimée et
+phrase redemandée, jamais de déverrouillage périmé silencieux. Un échec
+de stockage IndexedDB est une erreur explicite (décocher et continuer
+reste possible), jamais un faux « mémorisé ».
+
+**Mécanisme bureau (Rust).** Clé de données dans le **trousseau système**,
+même service que la session (`dayali-compagnon`) mais **entrée séparée**
+liée au couple **vault + compte** ; jamais de clé sur disque hors
+trousseau, jamais dans le vault ni `sync.json`. Charge utile : clé,
+empreinte des enveloppes, valeur de contrôle chiffrée. Déverrouillage
+automatique au lancement (au premier statut de synchronisation du vault
+ouvert) si l'entrée existe **et** que la session de ce compte est
+présente sur la machine — la clé seule, sans session du bon compte, ne
+déverrouille rien. **Verrouiller supprime l'entrée ; délier aussi ;
+reconnexion à un autre compte supprime l'entrée de l'ancien** (même
+compte : l'opt-in survit) ; **changer ou fermer explicitement le vault
+supprime l'entrée du vault quitté** (quitter l'app sans fermer le vault
+conserve l'opt-in pour le prochain lancement ; rouvrir le même vault ne
+supprime rien). Avant tout échange, l'empreinte des enveloppes courantes
+est revérifiée : phrase changée ailleurs ou clés recréées = entrée
+invalidée, mémoire effacée, refus explicite de synchroniser.
+
+**Compromis de sécurité, noir sur blanc.**
+
+- Ce qui reste protégé : **le serveur reste aveugle, le E2E est intact.**
+  Supabase ne voit toujours que du `e1.…` et des enveloppes ; l'opérateur
+  ne peut toujours pas lire les données ; la phrase de passe et la
+  phrase de secours gardent exactement le même rôle pour tout nouvel
+  appareil. Sur le web, la non-extractibilité empêche un script de la
+  page d'**exfiltrer la clé brute** (`exportKey` refusé par le
+  navigateur) pour l'utiliser ailleurs ou plus tard.
+- Ce qui ne l'est plus, sur les seuls appareils où l'utilisateur a coché
+  la case : **un appareil déverrouillé compromis donne accès aux données
+  synchronisées sans phrase de passe.** Personne ayant l'appareil
+  déverrouillé en main, session du navigateur ouverte, ou — sur le web —
+  script malveillant exécuté dans la page (XSS, extension compromise) :
+  la non-extractibilité n'empêche pas l'**usage** de la clé sur place
+  pour déchiffrer, seulement son exfiltration. Au bureau, qui peut lire
+  le trousseau de la session déverrouillée peut aussi lire la clé
+  mémorisée : c'est exactement le risque que le mémoire-seule de §12.9
+  refusait, désormais accepté **par appareil et en connaissance de
+  cause**, révocable par Verrouiller/déconnexion/déliaison.
+- La procédure de levée du gel §12.9 est **inchangée dans son principe**
+  (test jetable, titres `e1.…` vérifiés, vrai vault ensuite) ; tester
+  aussi, pendant le test jetable, cocher la case sur un appareil,
+  recharger/relancer sans phrase, puis Verrouiller et vérifier que la
+  phrase est redemandée. Vecteurs `e2e-v1` et format crypto inchangés
+  (la valeur de contrôle locale utilise une AAD dédiée, jamais stockée
+  côté serveur).

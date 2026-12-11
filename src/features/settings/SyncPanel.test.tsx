@@ -236,4 +236,72 @@ describe("SyncPanel", () => {
     await expect(ipc.syncUnlock("ancienne-phrase-oubliee")).rejects.toThrow(/incorrecte/);
     await expect(ipc.syncUnlock("nouvelle-phrase-solide")).resolves.toEqual({ state: "unlocked" });
   });
+  it("rester déverrouillé : décoché par défaut, avertissement visible, opt-in puis verrouillage révoque", async () => {
+    const user = userEvent.setup();
+    const ipc = setup({
+      syncEncryption: {
+        passphrase: "phrase-de-passe-solide",
+        recoveryPhrase:
+          "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire",
+      },
+    });
+    await screen.findByText(/Aucune synchronisation pour l'instant/);
+    await fillLinkForm(user);
+    await user.click(screen.getByRole("button", { name: "Lier le vault" }));
+    await screen.findByText(/Chiffrement verrouillé/);
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: /Rester déverrouillé sur cet appareil/,
+    });
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.getByText(/Toute personne ayant accès à cet appareil déverrouillé pourra lire/),
+    ).toBeInTheDocument();
+
+    await user.click(checkbox);
+    await user.type(
+      screen.getByLabelText("Phrase de passe de chiffrement"),
+      "phrase-de-passe-solide",
+    );
+    await user.click(screen.getByRole("button", { name: "Déverrouiller" }));
+    expect(
+      await screen.findByText(/Rester déverrouillé sur cet appareil.*est actif/),
+    ).toBeInTheDocument();
+    expect((await ipc.syncStatus()).encryptionRemembered).toBe(true);
+    expect((await ipc.syncStatus()).encryptionUnlocked).toBe(true);
+
+    // Verrouiller révoque l'opt-in : statut et formulaire repartent décochés.
+    await user.click(screen.getByRole("button", { name: "Verrouiller le chiffrement" }));
+    expect(await screen.findByText(/Chiffrement verrouillé/)).toBeInTheDocument();
+    expect((await ipc.syncStatus()).encryptionRemembered).toBe(false);
+    expect((await ipc.syncStatus()).encryptionUnlocked).toBe(false);
+    expect(
+      screen.getByRole("checkbox", { name: /Rester déverrouillé sur cet appareil/ }),
+    ).not.toBeChecked();
+  });
+
+  it("rester déverrouillé décoché : déverrouillage mémoire seule, rien de mémorisé", async () => {
+    const user = userEvent.setup();
+    const ipc = setup({
+      syncEncryption: {
+        passphrase: "phrase-de-passe-solide",
+        recoveryPhrase:
+          "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire",
+      },
+    });
+    await screen.findByText(/Aucune synchronisation pour l'instant/);
+    await fillLinkForm(user);
+    await user.click(screen.getByRole("button", { name: "Lier le vault" }));
+    await screen.findByText(/Chiffrement verrouillé/);
+
+    await user.type(
+      screen.getByLabelText("Phrase de passe de chiffrement"),
+      "phrase-de-passe-solide",
+    );
+    await user.click(screen.getByRole("button", { name: "Déverrouiller" }));
+    expect(await screen.findByText(/Chiffrement déverrouillé/)).toBeInTheDocument();
+    expect(screen.queryByText(/est actif/)).not.toBeInTheDocument();
+    expect((await ipc.syncStatus()).encryptionRemembered).toBe(false);
+    expect((await ipc.syncStatus()).encryptionUnlocked).toBe(true);
+  });
 });

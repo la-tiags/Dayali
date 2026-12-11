@@ -25,6 +25,9 @@
 //! re-chiffrés au prochain envoi modifié. `sync_once` exige la clé
 //! déverrouillée : sans elle, aucun échange n'a lieu — jamais d'envoi en
 //! clair par accident (c'est le cœur du gel, docs/DAYALI-COMPAGNON.md §12.5).
+//! Par défaut la clé déverrouillée vit en mémoire seule ; l'opt-in
+//! « Rester déverrouillé sur cet appareil » (§12.11) la copie dans le
+//! trousseau système, entrée séparée liée au couple vault + compte.
 //! Restent en clair côté serveur, par conception : identifiants, échéance,
 //! fait/non fait, liste, tri, horodatages de synchro (§12.3).
 
@@ -114,6 +117,7 @@ pub fn status_of(
     binding: Option<&SyncBinding>,
     session_present: bool,
     encryption_unlocked: bool,
+    encryption_remembered: bool,
 ) -> crate::models::sync::SyncStatus {
     match binding {
         Some(binding) if binding.linked => crate::models::sync::SyncStatus {
@@ -125,6 +129,7 @@ pub fn status_of(
             user_id: binding.user_id.clone(),
             session_present,
             encryption_unlocked,
+            encryption_remembered,
             last_synced_at: [binding.last_pull_at.clone(), binding.last_push_at.clone()]
                 .into_iter()
                 .flatten()
@@ -137,6 +142,7 @@ pub fn status_of(
             user_id: None,
             session_present: false,
             encryption_unlocked: false,
+            encryption_remembered: false,
             last_synced_at: None,
             known_remote_count: 0,
         },
@@ -668,6 +674,41 @@ pub async fn encryption_state<R: RemoteStore>(
     }
 }
 
+/// Empreinte SHA-256 (hex) de l'enregistrement de clés courant, même
+/// forme canonique que la PWA (`keyRecordFingerprint`). Lie une clé
+/// mémorisée sur l'appareil (§12.11) aux enveloppes exactes du
+/// déverrouillage : phrase changée sur un autre appareil, clés recréées
+/// ou enregistrement disparu = empreinte différente = invalidation
+/// propre au lieu d'un déverrouillage périmé silencieux. Aucun secret :
+/// enveloppes et sels sont déjà stockés côté serveur.
+pub fn key_record_fingerprint(record: &KeyRecord) -> String {
+    let canonical = serde_json::json!([
+        record.version,
+        record.wrapped_key_passphrase,
+        record.passphrase_salt,
+        record.wrapped_key_recovery,
+        record.recovery_salt,
+        record.kdf_params.algo,
+        record.kdf_params.memory_kib,
+        record.kdf_params.iterations,
+        record.kdf_params.parallelism,
+        record.kdf_params.hash_length,
+    ])
+    .to_string();
+    crate::vault::hash::sha256_bytes(canonical.as_bytes())
+}
+
+/// Empreinte de l'enregistrement courant côté serveur, `None` s'il
+/// n'existe pas (clés jamais configurées ou supprimées).
+pub async fn current_key_record_fingerprint<R: RemoteStore>(
+    remote: &R,
+) -> Result<Option<String>, DayaliError> {
+    Ok(remote
+        .fetch_key_record()
+        .await?
+        .map(|record| key_record_fingerprint(&record)))
+}
+
 fn no_key_record() -> DayaliError {
     DayaliError::new(
         ErrorCode::Unauthorized,
@@ -675,25 +716,29 @@ fn no_key_record() -> DayaliError {
     )
 }
 
-/// Déverrouille la clé de données avec la phrase de passe. Erreur explicite
-/// si la phrase est fausse (`E_UNAUTHORIZED`, message dédié) — à ne pas
-/// confondre avec une erreur réseau (`E_NETWORK`).
+/// Déverrouille la clé de données avec la phrase de passe. Rend la clé et
+/// l'enregistrement déverrouillé (pour l'empreinte de l'opt-in appareil).
+/// Erreur explicite si la phrase est fausse (`E_UNAUTHORIZED`, message
+/// dédié) — à ne pas confondre avec une erreur réseau (`E_NETWORK`).
 pub async fn unlock_with_passphrase<R: RemoteStore>(
     remote: &R,
     passphrase: &str,
-) -> Result<DataKey, DayaliError> {
+) -> Result<(DataKey, KeyRecord), DayaliError> {
     let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
-    dayali_crypto::unwrap_with_passphrase(&record, passphrase).map_err(crypto_error)
+    let key = dayali_crypto::unwrap_with_passphrase(&record, passphrase).map_err(crypto_error)?;
+    Ok((key, record))
 }
 
 /// Déverrouille avec la phrase de secours (12 mots). Si `new_passphrase`
 /// est fournie, l'enveloppe phrase de passe est ré-enveloppée et mise à
-/// jour à distance (l'enveloppe de secours ne bouge pas).
+/// jour à distance (l'enveloppe de secours ne bouge pas). Rend la clé et
+/// l'enregistrement **après** ré-enveloppement éventuel, pour que
+/// l'empreinte de l'opt-in appareil corresponde aux enveloppes courantes.
 pub async fn unlock_with_recovery<R: RemoteStore>(
     remote: &R,
     phrase: &str,
     new_passphrase: Option<&str>,
-) -> Result<DataKey, DayaliError> {
+) -> Result<(DataKey, KeyRecord), DayaliError> {
     let entropy = dayali_crypto::recovery_entropy_from_phrase(phrase).map_err(crypto_error)?;
     let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
     let key =
@@ -710,19 +755,20 @@ pub async fn unlock_with_recovery<R: RemoteStore>(
         let updated = dayali_crypto::rewrap_with_passphrase(&record, &key, new_passphrase)
             .map_err(crypto_error)?;
         remote.update_passphrase_wrap(&updated).await?;
+        return Ok((key, updated));
     }
-    Ok(key)
+    Ok((key, record))
 }
 
 /// Configuration initiale (premier appareil = bureau) : génère la clé de
 /// données et la phrase de secours, crée l'enregistrement `user_keys`.
 /// Refuse si un enregistrement existe déjà — écraser des enveloppes
-/// rendrait les données synchronisées illisibles. Rend la clé déverrouillée
-/// et la phrase de secours, à afficher une seule fois.
+/// rendrait les données synchronisées illisibles. Rend la clé déverrouillée,
+/// la phrase de secours (à afficher une seule fois) et l'enregistrement créé.
 pub async fn setup_encryption<R: RemoteStore>(
     remote: &R,
     passphrase: &str,
-) -> Result<(DataKey, String), DayaliError> {
+) -> Result<(DataKey, String, KeyRecord), DayaliError> {
     if remote.fetch_key_record().await?.is_some() {
         return Err(DayaliError::new(
             ErrorCode::Conflict,
@@ -739,7 +785,7 @@ pub async fn setup_encryption<R: RemoteStore>(
     )
     .map_err(crypto_error)?;
     remote.insert_key_record(&record).await?;
-    Ok((key, recovery.phrase))
+    Ok((key, recovery.phrase, record))
 }
 
 /// Erreur « vault non lié » : l'échange exige une liaison active.
@@ -1437,6 +1483,279 @@ impl SessionStore for InMemorySessionStore {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Clé mémorisée sur l'appareil (opt-in « Rester déverrouillé », §12.11)
+// ---------------------------------------------------------------------------
+
+/// AAD du contrôle d'intégrité local de la clé mémorisée. Même étiquette
+/// que la PWA ; jamais stockée côté serveur, hors format e2e-v1.
+const DEVICE_UNLOCK_CHECK_AAD: &str = "dayali-companion:device-unlock-check:v1";
+
+/// Clé de données restaurée depuis le trousseau de cet appareil, avec
+/// l'empreinte des enveloppes au moment où elle a été mémorisée.
+pub struct RememberedDataKey {
+    pub key: DataKey,
+    pub key_record_fingerprint: String,
+}
+
+/// Charge utile JSON de l'entrée trousseau. La clé y est en hexadécimal :
+/// c'est le trousseau du système qui la protège au repos, jamais un
+/// fichier du vault ni du disque applicatif.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RememberedKeyPayload {
+    version: u32,
+    vault_id: String,
+    user_id: String,
+    key_hex: String,
+    key_record_fingerprint: String,
+    /// Texte connu chiffré avec la clé : détecte corruption/altération.
+    check: String,
+}
+
+fn device_check_plaintext(vault_id: &str, user_id: &str) -> String {
+    format!("dayali-device-unlock:{vault_id}:{user_id}")
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hex_decode_32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (index, pair) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let hi = char::from(pair[0]).to_digit(16)?;
+        let lo = char::from(pair[1]).to_digit(16)?;
+        out[index] = ((hi << 4) | lo) as u8;
+    }
+    Some(out)
+}
+
+fn encode_remembered_key(
+    vault_id: &str,
+    user_id: &str,
+    key: &DataKey,
+    key_record_fingerprint: &str,
+) -> Result<String, DayaliError> {
+    let check = dayali_crypto::encrypt_text(
+        key,
+        &device_check_plaintext(vault_id, user_id),
+        DEVICE_UNLOCK_CHECK_AAD,
+    )
+    .map_err(crypto_error)?;
+    let payload = RememberedKeyPayload {
+        version: 1,
+        vault_id: vault_id.to_string(),
+        user_id: user_id.to_string(),
+        key_hex: hex_encode(&*key.export_for_keyring()),
+        key_record_fingerprint: key_record_fingerprint.to_string(),
+        check,
+    };
+    serde_json::to_string(&payload).map_err(|error| {
+        DayaliError::internal(format!(
+            "sérialisation de la clé d'appareil impossible : {error}"
+        ))
+    })
+}
+
+/// Décode et valide une charge utile pour ce couple exact vault + compte.
+/// `None` = absente de fait : corrompue, altérée ou pour un autre couple
+/// (l'appelant supprime alors l'entrée et redemande la phrase de passe).
+fn decode_remembered_key(json: &str, vault_id: &str, user_id: &str) -> Option<RememberedDataKey> {
+    let payload: RememberedKeyPayload = serde_json::from_str(json).ok()?;
+    if payload.version != 1 || payload.vault_id != vault_id || payload.user_id != user_id {
+        return None;
+    }
+    let key = DataKey::from_bytes(hex_decode_32(&payload.key_hex)?);
+    let plaintext =
+        dayali_crypto::decrypt_text(&key, &payload.check, DEVICE_UNLOCK_CHECK_AAD).ok()?;
+    if plaintext != device_check_plaintext(vault_id, user_id) {
+        return None;
+    }
+    Some(RememberedDataKey {
+        key,
+        key_record_fingerprint: payload.key_record_fingerprint,
+    })
+}
+
+/// Stockage de la clé mémorisée sur cet appareil, lié au couple
+/// vault + compte. Production : trousseau du système, même service que la
+/// session mais entrée séparée (`KeyringDeviceKeyStore`). Tests : mémoire
+/// (`InMemoryDeviceKeyStore`), même sérialisation/validation.
+pub trait DeviceKeyStore {
+    /// Clé mémorisée pour ce couple, `None` si absente ou invalide
+    /// (invalide = entrée supprimée au passage, jamais utilisée).
+    fn load(&self, vault_id: &str, user_id: &str)
+        -> Result<Option<RememberedDataKey>, DayaliError>;
+    /// Mémorise (ou remplace) la clé de ce couple, avec l'empreinte des
+    /// enveloppes courantes.
+    fn save(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+        key: &DataKey,
+        key_record_fingerprint: &str,
+    ) -> Result<(), DayaliError>;
+    /// Supprime l'entrée de ce couple (verrouillage, déliaison, opt-out).
+    fn delete(&self, vault_id: &str, user_id: &str) -> Result<(), DayaliError>;
+}
+
+/// Nom de compte trousseau de la clé d'appareil : distinct de l'entrée de
+/// session (qui porte le seul `vault_id`), lié au couple vault + compte.
+fn device_key_account(vault_id: &str, user_id: &str) -> String {
+    format!("data-key:v1:{vault_id}:{user_id}")
+}
+
+/// Implémentation trousseau du système (même service que la session).
+pub struct KeyringDeviceKeyStore;
+
+impl DeviceKeyStore for KeyringDeviceKeyStore {
+    fn load(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+    ) -> Result<Option<RememberedDataKey>, DayaliError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &device_key_account(vault_id, user_id))
+            .map_err(keyring_error)?;
+        match entry.get_password() {
+            Ok(json) => match decode_remembered_key(&json, vault_id, user_id) {
+                Some(remembered) => Ok(Some(remembered)),
+                None => {
+                    // Entrée corrompue/altérée : la supprimer plutôt que
+                    // déverrouiller avec une clé douteuse.
+                    self.delete(vault_id, user_id)?;
+                    Ok(None)
+                }
+            },
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(keyring_error(error)),
+        }
+    }
+
+    fn save(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+        key: &DataKey,
+        key_record_fingerprint: &str,
+    ) -> Result<(), DayaliError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &device_key_account(vault_id, user_id))
+            .map_err(keyring_error)?;
+        let json = encode_remembered_key(vault_id, user_id, key, key_record_fingerprint)?;
+        entry.set_password(&json).map_err(keyring_error)
+    }
+
+    fn delete(&self, vault_id: &str, user_id: &str) -> Result<(), DayaliError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &device_key_account(vault_id, user_id))
+            .map_err(keyring_error)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(keyring_error(error)),
+        }
+    }
+}
+
+/// Implémentation mémoire, pour les tests (aucun trousseau requis, même
+/// charge utile JSON que la production).
+#[cfg(test)]
+#[derive(Default)]
+pub struct InMemoryDeviceKeyStore {
+    entries: std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+}
+
+#[cfg(test)]
+impl InMemoryDeviceKeyStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Injecte une charge utile brute (tests de corruption).
+    pub fn insert_raw(&self, vault_id: &str, user_id: &str, json: String) {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert((vault_id.to_string(), user_id.to_string()), json);
+    }
+
+    pub fn contains(&self, vault_id: &str, user_id: &str) -> bool {
+        self.entries
+            .lock()
+            .unwrap()
+            .contains_key(&(vault_id.to_string(), user_id.to_string()))
+    }
+}
+
+#[cfg(test)]
+impl DeviceKeyStore for InMemoryDeviceKeyStore {
+    fn load(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+    ) -> Result<Option<RememberedDataKey>, DayaliError> {
+        let json = self
+            .entries
+            .lock()
+            .unwrap()
+            .get(&(vault_id.to_string(), user_id.to_string()))
+            .cloned();
+        match json {
+            None => Ok(None),
+            Some(json) => match decode_remembered_key(&json, vault_id, user_id) {
+                Some(remembered) => Ok(Some(remembered)),
+                None => {
+                    self.delete(vault_id, user_id)?;
+                    Ok(None)
+                }
+            },
+        }
+    }
+
+    fn save(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+        key: &DataKey,
+        key_record_fingerprint: &str,
+    ) -> Result<(), DayaliError> {
+        let json = encode_remembered_key(vault_id, user_id, key, key_record_fingerprint)?;
+        self.entries
+            .lock()
+            .unwrap()
+            .insert((vault_id.to_string(), user_id.to_string()), json);
+        Ok(())
+    }
+
+    fn delete(&self, vault_id: &str, user_id: &str) -> Result<(), DayaliError> {
+        self.entries
+            .lock()
+            .unwrap()
+            .remove(&(vault_id.to_string(), user_id.to_string()));
+        Ok(())
+    }
+}
+
+/// Applique le choix opt-in après un déverrouillage manuel : mémoriser la
+/// clé (avec l'empreinte des enveloppes courantes) si coché, supprimer
+/// toute entrée existante sinon. Un échec lève : on ne prétend jamais
+/// avoir mémorisé (ou oublié) quand ce n'est pas le cas.
+pub fn remember_or_forget<S: DeviceKeyStore>(
+    store: &S,
+    vault_id: &str,
+    user_id: &str,
+    key: &DataKey,
+    record: &KeyRecord,
+    remember: bool,
+) -> Result<(), DayaliError> {
+    if remember {
+        store.save(vault_id, user_id, key, &key_record_fingerprint(record))
+    } else {
+        store.delete(vault_id, user_id)
+    }
+}
+
 /// Client PostgREST construit depuis une liaison active.
 pub struct SupabaseRemote {
     base_url: String,
@@ -1938,14 +2257,16 @@ mod tests {
         assert!(write_binding(&h.root, &binding, None, instant(T0)).is_err());
         let read = read_binding(&h.root).unwrap().unwrap();
         assert_eq!(read, binding);
-        assert!(status_of(Some(&read), true, false).linked);
-        assert!(status_of(Some(&read), true, false).session_present);
-        assert!(!status_of(Some(&read), false, false).session_present);
+        assert!(status_of(Some(&read), true, false, false).linked);
+        assert!(status_of(Some(&read), true, false, false).session_present);
+        assert!(!status_of(Some(&read), false, false, false).session_present);
         assert_eq!(
-            status_of(Some(&read), true, false).supabase_host.as_deref(),
+            status_of(Some(&read), true, false, false)
+                .supabase_host
+                .as_deref(),
             Some("exemple.supabase.co")
         );
-        assert!(!status_of(None, false, false).linked);
+        assert!(!status_of(None, false, false, false).linked);
 
         // Mise à jour avec le bon hash, refus avec un hash périmé.
         let file_ref = vault_fs::file_ref(&h.root, SYNC_FILE).unwrap();
@@ -2686,7 +3007,7 @@ mod tests {
         let error = unlock_with_passphrase(&remote, "phrase").await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Unauthorized);
 
-        let (key, phrase) = setup_encryption(&remote, "phrase de passe éè")
+        let (key, phrase, _record) = setup_encryption(&remote, "phrase de passe éè")
             .await
             .unwrap();
         assert_eq!(phrase.split_whitespace().count(), 12);
@@ -2702,7 +3023,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unauthorized);
         assert!(error.message.contains("incorrecte"));
-        let unlocked = unlock_with_passphrase(&remote, "phrase de passe éè")
+        let (unlocked, _record) = unlock_with_passphrase(&remote, "phrase de passe éè")
             .await
             .unwrap();
         assert_eq!(
@@ -2715,7 +3036,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
-        let recovered = unlock_with_recovery(&remote, &phrase, Some("nouvelle phrase"))
+        let (recovered, _record) = unlock_with_recovery(&remote, &phrase, Some("nouvelle phrase"))
             .await
             .unwrap();
         assert_eq!(
@@ -2730,5 +3051,95 @@ mod tests {
             .is_ok());
         // L'enveloppe de secours survit au changement de phrase de passe.
         assert!(unlock_with_recovery(&remote, &phrase, None).await.is_ok());
+    }
+    // -- Clé mémorisée sur l'appareil (opt-in §12.11) ------------------------
+
+    fn test_record() -> KeyRecord {
+        KeyRecord {
+            version: 1,
+            wrapped_key_passphrase: "e1.enveloppe-phrase".to_string(),
+            passphrase_salt: "sel-phrase".to_string(),
+            wrapped_key_recovery: "e1.enveloppe-secours".to_string(),
+            recovery_salt: "sel-secours".to_string(),
+            kdf_params: dayali_crypto::KdfParams::default(),
+        }
+    }
+
+    #[test]
+    fn device_key_store_round_trip_isolation_and_delete() {
+        let store = InMemoryDeviceKeyStore::new();
+        let key = test_key();
+        let record = test_record();
+        let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
+
+        // Opt-in décoché : rien n'est stocké.
+        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, false).unwrap();
+        assert!(!store.contains(VAULT_ID, USER_ID));
+        assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
+
+        // Opt-in coché : restauration de la même clé + empreinte.
+        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+        let restored = store.load(VAULT_ID, USER_ID).unwrap().unwrap();
+        assert_eq!(
+            restored.key_record_fingerprint,
+            key_record_fingerprint(&record)
+        );
+        assert_eq!(
+            dayali_crypto::decrypt_text(&restored.key, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+
+        // Isolation : autre compte ou autre vault = rien, entrée intacte.
+        assert!(store.load(VAULT_ID, OTHER_ID).unwrap().is_none());
+        assert!(store.load(OTHER_ID, USER_ID).unwrap().is_none());
+        assert!(store.contains(VAULT_ID, USER_ID));
+
+        // Déverrouillage manuel case décochée : entrée supprimée.
+        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, false).unwrap();
+        assert!(!store.contains(VAULT_ID, USER_ID));
+
+        // Suppression explicite idempotente (verrouillage/déliaison).
+        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+        store.delete(VAULT_ID, USER_ID).unwrap();
+        store.delete(VAULT_ID, USER_ID).unwrap();
+        assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
+    }
+
+    #[test]
+    fn device_key_store_rejects_corrupt_or_foreign_payload() {
+        let store = InMemoryDeviceKeyStore::new();
+        let key = test_key();
+        let record = test_record();
+        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+
+        // Charge utile illisible : refusée et supprimée.
+        store.insert_raw(VAULT_ID, USER_ID, "pas du json".to_string());
+        assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
+        assert!(!store.contains(VAULT_ID, USER_ID));
+
+        // Charge utile valide mais pour un autre couple : refusée.
+        let foreign =
+            encode_remembered_key(OTHER_ID, USER_ID, &key, &key_record_fingerprint(&record))
+                .unwrap();
+        store.insert_raw(VAULT_ID, USER_ID, foreign);
+        assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
+        assert!(!store.contains(VAULT_ID, USER_ID));
+    }
+
+    #[test]
+    fn key_record_fingerprint_changes_with_envelopes() {
+        let record = test_record();
+        let mut changed = record.clone();
+        changed.wrapped_key_passphrase = "e1.autre-enveloppe".to_string();
+        changed.passphrase_salt = "autre-sel".to_string();
+        assert_ne!(
+            key_record_fingerprint(&record),
+            key_record_fingerprint(&changed)
+        );
+        assert_eq!(
+            key_record_fingerprint(&record),
+            key_record_fingerprint(&record.clone())
+        );
+        assert_eq!(key_record_fingerprint(&record).len(), 64);
     }
 }

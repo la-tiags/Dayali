@@ -1,13 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type FormEvent, useState } from "react";
-import { createKeyRecord, generateDataKey, generateRecoveryPhrase } from "../lib/crypto";
+import {
+  createKeyRecord,
+  generateDataKey,
+  generateRecoveryPhrase,
+  type KeyRecord,
+} from "../lib/crypto";
+import { deviceKeys } from "../lib/device-key";
 import { insertKeyRecord } from "../lib/keys";
+import { RememberDeviceCheckbox } from "./RememberDeviceCheckbox";
 
 interface KeySetupProps {
   supabase: SupabaseClient;
   userId: string;
   /** Appelé une fois la phrase de secours confirmée, avec la clé déverrouillée. */
-  onDone: (dataKey: Uint8Array) => void;
+  onDone: (dataKey: CryptoKey, rememberedOnDevice: boolean) => void;
 }
 
 const MIN_PASSPHRASE_LENGTH = 10;
@@ -17,6 +24,8 @@ const MIN_PASSPHRASE_LENGTH = 10;
  * enregistrement de clés) : choix de la phrase de passe, génération de la
  * clé de données et de la phrase de secours, enveloppes stockées dans
  * `user_keys`, phrase de secours affichée une seule fois avec confirmation.
+ * La case opt-in « Rester déverrouillé sur cet appareil » (décochée par
+ * défaut, §12.11) est proposée à l'étape phrase de secours.
  */
 export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
   const [step, setStep] = useState<"passphrase" | "recovery">("passphrase");
@@ -24,6 +33,8 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
   const [confirmPassphrase, setConfirmPassphrase] = useState("");
   const [recoveryPhrase, setRecoveryPhrase] = useState<string | null>(null);
   const [pendingDataKey, setPendingDataKey] = useState<Uint8Array | null>(null);
+  const [pendingRecord, setPendingRecord] = useState<KeyRecord | null>(null);
+  const [rememberOnDevice, setRememberOnDevice] = useState(false);
   const [savedConfirmed, setSavedConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,12 +61,40 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
       // La phrase de secours n'est affichée qu'après l'enregistrement réussi :
       // si l'insertion échoue, rien n'a été montré ni perdu.
       setPendingDataKey(dataKey);
+      setPendingRecord(record);
       setRecoveryPhrase(recovery.phrase);
       setPassphrase("");
       setConfirmPassphrase("");
       setStep("recovery");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Configuration impossible.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleContinue() {
+    if (!pendingDataKey || !pendingRecord) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const dataKey = await deviceKeys.finishUnlock({
+        userId,
+        record: pendingRecord,
+        rawDataKey: pendingDataKey,
+        remember: rememberOnDevice,
+      });
+      pendingDataKey.fill(0);
+      setPendingDataKey(null);
+      onDone(dataKey, rememberOnDevice);
+    } catch (caught) {
+      // Les clés sont déjà enregistrées côté serveur : l'utilisateur peut
+      // décocher la case et continuer sans mémoriser la clé sur l'appareil.
+      setError(
+        caught instanceof Error
+          ? `${caught.message} Décochez « Rester déverrouillé » puis continuez.`
+          : "Impossible de rester déverrouillé sur cet appareil. Décochez la case puis continuez.",
+      );
     } finally {
       setBusy(false);
     }
@@ -71,7 +110,7 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
     }
   }
 
-  if (step === "recovery" && recoveryPhrase && pendingDataKey) {
+  if (step === "recovery" && recoveryPhrase && pendingDataKey && pendingRecord) {
     return (
       <section className="card" aria-labelledby="recovery-title">
         <h2 id="recovery-title">Votre phrase de secours</h2>
@@ -81,6 +120,11 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
           l'ordre, et gardez-les en lieu sûr. Ne les partagez avec personne : quiconque les possède
           peut déchiffrer vos données.
         </p>
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
         <ol className="recovery-words">
           {recoveryPhrase.split(" ").map((word, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: liste statique de mots, l'ordre est l'identité
@@ -100,13 +144,18 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
             J'ai noté ma phrase de secours en lieu sûr. Je comprends qu'elle ne sera plus affichée.
           </span>
         </label>
+        <RememberDeviceCheckbox
+          checked={rememberOnDevice}
+          onChange={setRememberOnDevice}
+          disabled={busy}
+        />
         <button
           type="button"
           className="button button-primary"
-          disabled={!savedConfirmed}
-          onClick={() => onDone(pendingDataKey)}
+          disabled={!savedConfirmed || busy}
+          onClick={() => void handleContinue()}
         >
-          Continuer
+          {busy ? "Un instant…" : "Continuer"}
         </button>
       </section>
     );

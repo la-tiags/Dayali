@@ -50,17 +50,26 @@ pub enum LocalSlot {
 /// Clé de chiffrement E2E déverrouillée, liée au vault et au compte pour
 /// lesquels elle a été déverrouillée.
 ///
-/// **Mémoire seule, jamais persistée** (ni trousseau, ni vault, ni disque) :
-/// la session Supabase du trousseau donne déjà accès au chiffré ; y mettre
-/// aussi la clé de données ferait d'une compromission du trousseau une
-/// compromission du clair, ce qui annulerait le E2E face à un attaquant
-/// local. Le prix est une phrase de passe à chaque lancement de l'app avant
-/// la première synchro — acceptable, la synchro est manuelle. Voir
-/// docs/DAYALI-COMPAGNON.md §12.5.
+/// Par défaut **mémoire seule, jamais persistée** : phrase de passe à
+/// chaque lancement. Seule exception, l'opt-in explicite « Rester
+/// déverrouillé sur cet appareil » (décoché par défaut) copie la clé dans
+/// le trousseau du système, entrée séparée liée au couple vault + compte,
+/// pour un déverrouillage automatique au lancement. Compromis assumé et
+/// documenté : appareil déverrouillé compromis = données synchronisées
+/// lisibles ; le serveur reste aveugle et le E2E intact. Verrouillage,
+/// déliaison, reconnexion à un autre compte, changement/fermeture de
+/// vault suppriment l'entrée trousseau. Voir
+/// docs/DAYALI-COMPAGNON.md §12.11.
 pub struct UnlockedEncryption {
     pub vault_id: String,
     pub user_id: String,
     pub key: DataKey,
+    /// Empreinte de l'enregistrement `user_keys` au déverrouillage :
+    /// détecte une phrase changée ailleurs / des clés recréées avant
+    /// tout échange avec une clé périmée.
+    pub key_record_fingerprint: Option<String>,
+    /// `true` si l'opt-in appareil est actif pour ce couple vault + compte.
+    pub remembered_on_device: bool,
 }
 
 pub struct AppState {
@@ -158,6 +167,8 @@ impl AppState {
         vault_id: String,
         user_id: String,
         key: DataKey,
+        key_record_fingerprint: Option<String>,
+        remembered_on_device: bool,
     ) -> Result<(), DayaliError> {
         let mut guard = self
             .encryption
@@ -167,8 +178,45 @@ impl AppState {
             vault_id,
             user_id,
             key,
+            key_record_fingerprint,
+            remembered_on_device,
         });
         Ok(())
+    }
+
+    /// Couple (vault, compte) de la clé en mémoire, s'il y en a une.
+    /// Sert aux suppressions d'entrée trousseau (verrouillage, déliaison)
+    /// même quand la liaison du vault ne donne plus le compte.
+    pub fn unlocked_encryption_pair(&self) -> Result<Option<(String, String)>, DayaliError> {
+        let guard = self
+            .encryption
+            .lock()
+            .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
+        Ok(guard
+            .as_ref()
+            .map(|unlocked| (unlocked.vault_id.clone(), unlocked.user_id.clone())))
+    }
+
+    /// Empreinte + opt-in de la clé déverrouillée pour ce vault et ce
+    /// compte, `None` si verrouillée ou déverrouillée pour un autre couple.
+    pub fn encryption_remembered_state(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+    ) -> Result<Option<(Option<String>, bool)>, DayaliError> {
+        let guard = self
+            .encryption
+            .lock()
+            .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
+        Ok(match guard.as_ref() {
+            Some(unlocked) if unlocked.vault_id == vault_id && unlocked.user_id == user_id => {
+                Some((
+                    unlocked.key_record_fingerprint.clone(),
+                    unlocked.remembered_on_device,
+                ))
+            }
+            _ => None,
+        })
     }
 
     /// Verrouille le chiffrement : la clé est effacée de la mémoire.

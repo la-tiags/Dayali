@@ -29,6 +29,42 @@ function reportSummary(report: SyncReport): string {
 }
 
 /**
+ * Case opt-in « Rester déverrouillé sur cet appareil » (décochée par
+ * défaut, §12.11) : la clé de données va dans le trousseau système de
+ * cette machine, liée au couple vault + compte. L'avertissement est en
+ * mots simples ; Verrouiller, délier, changer de vault ou de compte
+ * suppriment l'entrée.
+ */
+function RememberDeviceCheckbox({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <label className={styles.checkboxLine}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>
+        <strong>Rester déverrouillé sur cet appareil</strong>
+        <span className={styles.rememberWarning}>
+          Toute personne ayant accès à cet appareil déverrouillé pourra lire vos données
+          synchronisées, sans phrase de passe. À ne cocher que sur un appareil personnel protégé. «
+          Verrouiller le chiffrement » supprime cette clé de l'appareil.
+        </span>
+      </span>
+    </label>
+  );
+}
+
+/**
  * Synchronisation DayaliCompagnon (Supabase, opt-in).
  *
  * La liaison est liée au vault ; la session vit dans le trousseau du système
@@ -38,9 +74,11 @@ function reportSummary(report: SyncReport): string {
  * conservé : il est effacé du formulaire dès la liaison réussie.
  *
  * Les titres sont chiffrés de bout en bout (E2E, §12 du doc DayaliCompagnon) :
- * la clé vit en mémoire seule, déverrouillée par phrase de passe (ou phrase
- * de secours) à chaque lancement. Verrouillé ou non configuré, la
- * synchronisation du contenu est refusée — aucun envoi en clair, jamais.
+ * par défaut la clé vit en mémoire seule, déverrouillée par phrase de passe
+ * (ou phrase de secours) à chaque lancement. L'opt-in « Rester déverrouillé
+ * sur cet appareil » (§12.11) la mémorise dans le trousseau système.
+ * Verrouillé ou non configuré, la synchronisation du contenu est refusée —
+ * aucun envoi en clair, jamais.
  */
 export function SyncPanel() {
   const urlId = useId();
@@ -70,6 +108,7 @@ export function SyncPanel() {
   const [showRecoveryForm, setShowRecoveryForm] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState("");
   const [recoveryNewPassphrase, setRecoveryNewPassphrase] = useState("");
+  const [rememberOnDevice, setRememberOnDevice] = useState(false);
   // Phrase de secours affichée une seule fois après configuration initiale.
   const [setupRecoveryPhrase, setSetupRecoveryPhrase] = useState<string | null>(null);
   const [recoverySaved, setRecoverySaved] = useState(false);
@@ -88,15 +127,23 @@ export function SyncPanel() {
         setSupabaseUrl(`https://${next.supabaseHost}`);
       }
       if (next.linked && next.sessionPresent) {
-        if (next.encryptionUnlocked) {
-          setEncryptionState("unlocked");
+        try {
+          // Toujours vérifier : une clé mémorisée périmée (phrase changée
+          // sur un autre appareil, clés recréées) est invalidée côté Rust
+          // au lieu de rester « déverrouillée » en silence.
+          const encryption = await getIpc().syncEncryptionStatus();
+          setEncryptionState(encryption.state);
           setEncryptionError("");
-        } else {
-          try {
-            const encryption = await getIpc().syncEncryptionStatus();
-            setEncryptionState(encryption.state);
+          if (encryption.state !== "unlocked") {
+            setStatus({ ...next, encryptionUnlocked: false, encryptionRemembered: false });
+          }
+        } catch (reason) {
+          if (next.encryptionUnlocked) {
+            // Hors ligne avec clé mémorisée : l'état local reste
+            // déverrouillé, la synchronisation échouera explicitement.
+            setEncryptionState("unlocked");
             setEncryptionError("");
-          } catch (reason) {
+          } else {
             setEncryptionState(null);
             setEncryptionError(messageOf(reason, "Impossible de lire l'état du chiffrement."));
           }
@@ -168,6 +215,7 @@ export function SyncPanel() {
       setStatus(next);
       setReport(null);
       setEncryptionState(null);
+      setRememberOnDevice(false);
       setSetupRecoveryPhrase(null);
     } catch (reason) {
       setActionError(messageOf(reason, "La déliaison a échoué."));
@@ -188,12 +236,18 @@ export function SyncPanel() {
     setEncryptionBusy(true);
     setEncryptionError("");
     try {
-      const setup = await getIpc().syncSetupEncryption(setupPassphrase);
+      const setup = await getIpc().syncSetupEncryption(setupPassphrase, rememberOnDevice);
       setSetupPassphrase("");
       setSetupConfirm("");
       setRecoverySaved(false);
       setSetupRecoveryPhrase(setup.recoveryPhrase);
       setEncryptionState("unlocked");
+      setStatus((current) =>
+        current
+          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
+          : current,
+      );
+      setRememberOnDevice(false);
     } catch (reason) {
       setEncryptionError(messageOf(reason, "La configuration du chiffrement a échoué."));
     } finally {
@@ -205,9 +259,15 @@ export function SyncPanel() {
     setEncryptionBusy(true);
     setEncryptionError("");
     try {
-      const next = await getIpc().syncUnlock(unlockPassphrase);
+      const next = await getIpc().syncUnlock(unlockPassphrase, rememberOnDevice);
       setUnlockPassphrase("");
       setEncryptionState(next.state);
+      setStatus((current) =>
+        current
+          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
+          : current,
+      );
+      setRememberOnDevice(false);
     } catch (reason) {
       setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
     } finally {
@@ -226,11 +286,18 @@ export function SyncPanel() {
       const next = await getIpc().syncUnlockRecovery(
         recoveryInput,
         recoveryNewPassphrase === "" ? undefined : recoveryNewPassphrase,
+        rememberOnDevice,
       );
       setRecoveryInput("");
       setRecoveryNewPassphrase("");
       setShowRecoveryForm(false);
       setEncryptionState(next.state);
+      setStatus((current) =>
+        current
+          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
+          : current,
+      );
+      setRememberOnDevice(false);
     } catch (reason) {
       setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
     } finally {
@@ -245,9 +312,13 @@ export function SyncPanel() {
       const next = await getIpc().syncLock();
       setStatus(next);
       setEncryptionState("locked");
+      setRememberOnDevice(false);
       setReport(null);
     } catch (reason) {
       setEncryptionError(messageOf(reason, "Le verrouillage a échoué."));
+      // La mémoire est effacée même si la suppression au trousseau a
+      // échoué : recharger l'état réel plutôt que rester « déverrouillé ».
+      await load();
     } finally {
       setEncryptionBusy(false);
     }
@@ -386,6 +457,11 @@ export function SyncPanel() {
                   onChange={(event) => setSetupConfirm(event.target.value)}
                 />
               </div>
+              <RememberDeviceCheckbox
+                checked={rememberOnDevice}
+                onChange={setRememberOnDevice}
+                disabled={encryptionBusy}
+              />
               <div className={styles.formActions}>
                 <Button
                   type="submit"
@@ -407,8 +483,9 @@ export function SyncPanel() {
               }}
             >
               <p className={styles.muted}>
-                Chiffrement verrouillé : déverrouillez pour synchroniser. La clé reste en mémoire
-                seule et sera redemandée à chaque lancement de l'application.
+                Chiffrement verrouillé : déverrouillez pour synchroniser. Sans la case ci-dessous,
+                la clé reste en mémoire seule et sera redemandée à chaque lancement de
+                l'application.
               </p>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor={unlockPassphraseId}>
@@ -423,6 +500,11 @@ export function SyncPanel() {
                   onChange={(event) => setUnlockPassphrase(event.target.value)}
                 />
               </div>
+              <RememberDeviceCheckbox
+                checked={rememberOnDevice}
+                onChange={setRememberOnDevice}
+                disabled={encryptionBusy}
+              />
               <div className={styles.formActions}>
                 <Button
                   variant="secondary"
@@ -483,6 +565,11 @@ export function SyncPanel() {
                   onChange={(event) => setRecoveryNewPassphrase(event.target.value)}
                 />
               </div>
+              <RememberDeviceCheckbox
+                checked={rememberOnDevice}
+                onChange={setRememberOnDevice}
+                disabled={encryptionBusy}
+              />
               <div className={styles.formActions}>
                 <Button
                   variant="secondary"
@@ -507,6 +594,10 @@ export function SyncPanel() {
           {!setupRecoveryPhrase && encryptionState === "unlocked" && (
             <p className={styles.muted} role="status">
               Chiffrement déverrouillé : les titres partent chiffrés, seuls vous pouvez les lire.
+              {status.encryptionRemembered
+                ? " « Rester déverrouillé sur cet appareil » est actif : la clé est dans le " +
+                  "trousseau de cette machine. Verrouiller la supprime."
+                : ""}
             </p>
           )}
 

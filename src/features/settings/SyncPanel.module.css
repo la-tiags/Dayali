@@ -90,3 +90,10 @@
   align-items: flex-start;
   font-size: var(--text-sm);
 }
+
+.rememberWarning {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}

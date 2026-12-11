@@ -387,6 +387,14 @@ export interface SyncStatus {
    * synchronisation du contenu refuse (jamais d'envoi en clair).
    */
   readonly encryptionUnlocked: boolean;
+  /**
+   * Opt-in « Rester déverrouillé sur cet appareil » actif : la clé de
+   * données est mémorisée sur cet appareil (trousseau système au bureau,
+   * IndexedDB non extractible sur le web), liée au compte — et au vault
+   * au bureau. Décoché par défaut ; Verrouiller/déconnexion/déliaison la
+   * suppriment. Voir docs/DAYALI-COMPAGNON.md §12.11.
+   */
+  readonly encryptionRemembered: boolean;
   readonly lastSyncedAt: IsoDateTime | null;
   readonly knownRemoteCount: number;
 }

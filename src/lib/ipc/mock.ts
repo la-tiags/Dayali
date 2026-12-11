@@ -320,11 +320,13 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   let syncBinding: SyncBinding | null = options.syncBinding ? clone(options.syncBinding) : null;
   let syncSessionPresent = false;
   // Chiffrement E2E simulé, miroir du contrat Rust : configuré ou non,
-  // déverrouillé en mémoire seule, jamais d'échange verrouillé.
+  // déverrouillé en mémoire, mémorisé sur l'appareil seulement si l'opt-in
+  // « rester déverrouillé » a été coché, jamais d'échange verrouillé.
   let syncEncryption: { passphrase: string; recoveryPhrase: string } | null = options.syncEncryption
     ? { ...options.syncEncryption }
     : null;
   let syncEncryptionUnlocked = false;
+  let syncEncryptionRemembered = false;
   const MOCK_RECOVERY_PHRASE =
     "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire";
   const MOCK_SYNC_USER_ID = "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b";
@@ -338,6 +340,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         userId: null,
         sessionPresent: false,
         encryptionUnlocked: false,
+        encryptionRemembered: false,
         lastSyncedAt: null,
         knownRemoteCount: 0,
       };
@@ -348,6 +351,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       userId: syncBinding.userId,
       sessionPresent: syncSessionPresent,
       encryptionUnlocked: syncEncryptionUnlocked,
+      encryptionRemembered: syncEncryptionRemembered,
       lastSyncedAt:
         [syncBinding.lastPullAt, syncBinding.lastPushAt]
           .filter((value): value is string => value !== null)
@@ -447,6 +451,10 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
 
     async vaultOpen(input: VaultOpenInput): Promise<VaultInfo> {
       const path = input.path.trim();
+      if (activeVaultPath !== null && activeVaultPath !== path) {
+        syncEncryptionUnlocked = false;
+        syncEncryptionRemembered = false;
+      }
       if (!path) throw new IpcError("E_NOT_FOUND", "Aucun dossier sélectionné.");
       const vault = vaults.get(path) ?? createVault(path);
       activeVaultPath = path;
@@ -508,6 +516,10 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         throw new IpcError("E_SCHEMA_INVALID", invalid, { details: { field: "name" } });
       }
       const path = joinPath(parentPath, input.name);
+      if (activeVaultPath !== null && activeVaultPath !== path) {
+        syncEncryptionUnlocked = false;
+        syncEncryptionRemembered = false;
+      }
       // Le mock ne lit pas le disque : seul un vault déjà connu peut simuler un
       // dossier existant non vide, avec le même contrat que Rust.
       if (vaults.has(path)) {
@@ -525,6 +537,8 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
 
     async vaultClose(): Promise<void> {
       activeVaultPath = null;
+      syncEncryptionUnlocked = false;
+      syncEncryptionRemembered = false;
     },
 
     async configGet(): Promise<ConfigSnapshot> {
@@ -980,6 +994,9 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       // (trousseau simulé), comme Rust l'enregistre dans le trousseau.
       syncSessionPresent = true;
       syncEncryptionUnlocked = false;
+      // Reconnexion au même compte : l'opt-in appareil survit et le statut
+      // suivant redéverrouille ; un autre compte l'effacerait (Rust).
+      if (syncEncryptionRemembered) syncEncryptionUnlocked = true;
       syncBinding = {
         schemaVersion: 1,
         linked: true,
@@ -998,6 +1015,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     async syncUnlink(): Promise<SyncStatus> {
       requireVault();
       syncEncryptionUnlocked = false;
+      syncEncryptionRemembered = false;
       if (!syncBinding?.linked) return syncStatusOf();
       syncSessionPresent = false;
       syncBinding = {
@@ -1058,7 +1076,10 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       return { state: syncEncryption ? "locked" : "not-configured" };
     },
 
-    async syncSetupEncryption(passphrase: string): Promise<SyncEncryptionSetup> {
+    async syncSetupEncryption(
+      passphrase: string,
+      rememberOnDevice = false,
+    ): Promise<SyncEncryptionSetup> {
       requireVault();
       if (passphrase.length < 10) {
         throw new IpcError(
@@ -1074,10 +1095,11 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       }
       syncEncryption = { passphrase, recoveryPhrase: MOCK_RECOVERY_PHRASE };
       syncEncryptionUnlocked = true;
+      syncEncryptionRemembered = rememberOnDevice;
       return { recoveryPhrase: MOCK_RECOVERY_PHRASE };
     },
 
-    async syncUnlock(passphrase: string): Promise<SyncEncryptionStatus> {
+    async syncUnlock(passphrase: string, rememberOnDevice = false): Promise<SyncEncryptionStatus> {
       requireVault();
       if (!syncEncryption) {
         throw new IpcError(
@@ -1089,12 +1111,14 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         throw new IpcError("E_UNAUTHORIZED", "Phrase de passe ou phrase de secours incorrecte.");
       }
       syncEncryptionUnlocked = true;
+      syncEncryptionRemembered = rememberOnDevice;
       return { state: "unlocked" };
     },
 
     async syncUnlockRecovery(
       phrase: string,
       newPassphrase?: string,
+      rememberOnDevice = false,
     ): Promise<SyncEncryptionStatus> {
       requireVault();
       if (newPassphrase !== undefined && newPassphrase.length < 10) {
@@ -1115,12 +1139,14 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       }
       if (newPassphrase !== undefined) syncEncryption.passphrase = newPassphrase;
       syncEncryptionUnlocked = true;
+      syncEncryptionRemembered = rememberOnDevice;
       return { state: "unlocked" };
     },
 
     async syncLock(): Promise<SyncStatus> {
       requireVault();
       syncEncryptionUnlocked = false;
+      syncEncryptionRemembered = false;
       return syncStatusOf();
     },
 

@@ -8,8 +8,11 @@
 //!
 //! Modèle :
 //! - **Clé de données** par utilisateur, 256 bits aléatoires générés côté
-//!   client. Elle ne quitte jamais l'appareil en clair et ne vit, déverrouillée,
-//!   qu'en mémoire (voir `DataKey`, effacée à la destruction).
+//!   client. Elle ne quitte jamais l'appareil en clair. Déverrouillée, elle
+//!   vit en mémoire (voir `DataKey`, effacée à la destruction) ; seul
+//!   l'opt-in « Rester déverrouillé sur cet appareil » du bureau la copie
+//!   dans le trousseau système, via [`DataKey::export_for_keyring`]
+//!   (docs/DAYALI-COMPAGNON.md §12.11).
 //! - Le serveur (table `user_keys`) ne stocke que deux **enveloppes** de cette
 //!   clé en AES-256-GCM : une verrouillée par la phrase de passe, une par
 //!   l'entropie de la phrase de secours (12 mots BIP39 français).
@@ -161,7 +164,8 @@ impl std::fmt::Display for CryptoError {
 impl std::error::Error for CryptoError {}
 
 /// Clé de données déverrouillée. Effacée de la mémoire à la destruction
-/// (`Zeroizing`) ; jamais affichée (`Debug` masqué), jamais sérialisée.
+/// (`Zeroizing`) ; jamais affichée (`Debug` masqué), jamais sérialisée
+/// hors l'export explicite vers le trousseau système en opt-in.
 #[derive(Clone)]
 pub struct DataKey(Zeroizing<[u8; DATA_KEY_LENGTH]>);
 
@@ -182,6 +186,16 @@ impl DataKey {
 
     fn as_bytes(&self) -> &[u8; DATA_KEY_LENGTH] {
         &self.0
+    }
+
+    /// Exporte les octets bruts **uniquement** pour l'opt-in « Rester
+    /// déverrouillé sur cet appareil » du bureau : l'appelant les écrit
+    /// dans le trousseau du système (entrée séparée, liée au couple
+    /// vault + compte) et nulle part ailleurs — jamais sur disque hors
+    /// trousseau, jamais dans l'UI, jamais dans un log. Le conteneur
+    /// `Zeroizing` efface la copie à la destruction.
+    pub fn export_for_keyring(&self) -> Zeroizing<[u8; DATA_KEY_LENGTH]> {
+        Zeroizing::new(*self.as_bytes())
     }
 }
 

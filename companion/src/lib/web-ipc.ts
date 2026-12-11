@@ -49,7 +49,7 @@ import type {
 import { IpcError } from "@/lib/ipc/errors";
 import { applyRemindersFilter } from "@/lib/reminders";
 import { localDateInZone, localTimeInZone, parseZonedDateTime, systemTimeZone } from "@/lib/time";
-import { AAD, decryptText, encryptText, isEncrypted } from "./crypto";
+import { AAD, type DataKeyMaterial, decryptText, encryptText, isEncrypted } from "./crypto";
 import { DEFAULT_LIST_ID, validateTitle, webVaultId } from "./reminders";
 
 /**
@@ -59,8 +59,10 @@ import { DEFAULT_LIST_ID, validateTitle, webVaultId } from "./reminders";
  * L'UI bureau (`src/`) est montée telle quelle dans le navigateur ; cette
  * implémentation répond à ses 39 commandes :
  * - rappels : vrais, adossés à Supabase, titres chiffrés E2E à l'écriture et
- *   déchiffrés à la lecture. La clé de données ne vit que dans cette
- *   closure, le temps du déverrouillage.
+ *   déchiffrés à la lecture. La clé de données (`CryptoKey` non
+ *   extractible) vit dans cette closure le temps du déverrouillage, et
+ *   dans IndexedDB seulement si l'utilisateur a coché l'opt-in
+ *   « Rester déverrouillé sur cet appareil » (§12.11).
  * - shims locaux (config, état du jour, photo, synchro) : localStorage par
  *   utilisateur — préférences par appareil, assumé et documenté.
  * - agenda, flux ICS, définitions de listes, vault local : pas encore
@@ -84,8 +86,10 @@ export interface WebStorage {
 export interface WebIpcOptions {
   supabase: SupabaseClient;
   userId: string;
-  /** Clé de données déverrouillée ; ne vit que dans la closure retournée. */
-  dataKey: Uint8Array;
+  /** Clé de données déverrouillée (CryptoKey non extractible en production). */
+  dataKey: DataKeyMaterial;
+  /** Opt-in « rester déverrouillé » actif sur cet appareil (statut UI). */
+  rememberedOnDevice?: boolean;
   /** URL du projet Supabase, pour l'affichage du statut de synchro. */
   supabaseUrl?: string;
   storage?: WebStorage;
@@ -837,6 +841,7 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
         sessionPresent: true,
         // La coquille web ne monte l'UI qu'après déverrouillage E2E.
         encryptionUnlocked: true,
+        encryptionRemembered: options.rememberedOnDevice ?? false,
         userId,
         lastSyncedAt,
         knownRemoteCount: knownRows.size,

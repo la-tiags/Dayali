@@ -4,9 +4,10 @@ Compagnon web/mobile de Dayali : rappels synchronisés via Supabase,
 **chiffrés de bout en bout dès l'inscription**. Conception complète :
 [`docs/DAYALI-COMPAGNON.md`](../docs/DAYALI-COMPAGNON.md) (section E2E).
 
-> **Gel en cours (décision Tiago, 2026-12-11)** : aucun vrai vault lié,
-> aucun utilisateur invité tant que le bureau ne chiffre pas lui aussi.
-> Tests avec des utilisateurs jetables uniquement.
+> **Gel en cours (décision Tiago, 2026-12-11)** : le bureau chiffre
+> aussi (§12.9), mais aucun vrai vault lié ni aucun utilisateur invité
+> avant la procédure de levée du gel §12.9 (test jetable de bout en bout
+> sur le Mac de Tiago).
 
 ## Développement
 
@@ -24,7 +25,7 @@ La chaîne bureau reste `pnpm verify` à la racine (elle lint aussi
 `companion/src` via Biome) ; `pnpm verify:companion` enchaîne tests,
 typecheck et build de la PWA.
 
-## Ce que fait cette tranche (phase 2, tranche 1)
+## Ce que fait la PWA (phase 2)
 
 - Scaffold PWA installable (manifest + service worker, cache app shell,
   aucune donnée utilisateur en cache).
@@ -32,10 +33,14 @@ typecheck et build de la PWA.
 - Configuration du chiffrement à l'inscription : clé de données par
   utilisateur générée côté client, phrase de passe (Argon2id), phrase de
   secours 12 mots affichée une seule fois, enveloppes dans `user_keys`.
-- Déverrouillage par phrase de passe ou phrase de secours (clé en mémoire
-  seulement, pas d'IndexedDB dans cette tranche).
-- Lecture des rappels, titres déchiffrés côté client, tri local.
-  Pas d'écriture PWA pour l'instant.
+- Déverrouillage par phrase de passe ou phrase de secours. Par défaut la
+  clé (`CryptoKey` non extractible) vit en mémoire seulement ; la case
+  opt-in « Rester déverrouillé sur cet appareil » (décochée par défaut)
+  la mémorise dans IndexedDB, liée au compte et aux enveloppes courantes
+  (docs/DAYALI-COMPAGNON.md §12.11). Verrouiller ou se déconnecter la
+  supprime.
+- Interface bureau partagée dans le navigateur (§12.8) : rappels réels
+  chiffrés en lecture/écriture, responsive mobile (§12.10).
 
 ## Déploiement GitHub Pages (à activer par Tiago)
 

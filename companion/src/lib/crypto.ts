@@ -5,7 +5,11 @@
  * docs/DAYALI-COMPAGNON.md, section E2E) :
  * - Chaque utilisateur a une **clé de données** aléatoire de 256 bits,
  *   générée côté client à l'inscription. Elle ne quitte jamais l'appareil en
- *   clair et ne vit, déverrouillée, qu'en mémoire de la page.
+ *   clair. Après déverrouillage, elle est convertie en `CryptoKey` AES-GCM
+ *   **non extractible** : par défaut elle ne vit qu'en mémoire ; si
+ *   l'utilisateur coche « Rester déverrouillé sur cet appareil », cette
+ *   `CryptoKey` (jamais ses octets bruts) est stockée dans IndexedDB
+ *   (voir `device-key.ts` et docs/DAYALI-COMPAGNON.md §12.11).
  * - Le serveur (table `user_keys`) ne stocke que deux **enveloppes** de cette
  *   clé, en AES-256-GCM : une verrouillée par la phrase de passe de
  *   l'utilisateur, une par sa phrase de secours (12 mots BIP39 français,
@@ -89,7 +93,17 @@ export const AAD = {
   wrapRecovery: "dayali-companion:wrap:recovery:v1",
   reminderTitle: "dayali-companion:reminder-title:v1",
   agendaTitle: "dayali-companion:agenda-title:v1",
+  // Contrôle local d'intégrité de la clé mémorisée sur l'appareil
+  // (device-key.ts) : jamais stocké côté serveur, hors format e2e-v1.
+  deviceUnlockCheck: "dayali-companion:device-unlock-check:v1",
 } as const;
+
+/**
+ * Forme utilisable de la clé de données pour chiffrer/déchiffrer du contenu :
+ * octets bruts transitoires (tests, vecteurs) ou `CryptoKey` non extractible
+ * (production après déverrouillage, y compris restaurée depuis IndexedDB).
+ */
+export type DataKeyMaterial = Uint8Array | CryptoKey;
 
 const FORMAT_PREFIX = "e1.";
 const IV_LENGTH = 12;
@@ -129,8 +143,42 @@ async function importAesKey(raw: Uint8Array): Promise<CryptoKey> {
   ]);
 }
 
+/**
+ * Convertit les octets bruts de la clé de données (issus d'un
+ * déverrouillage d'enveloppe) en `CryptoKey` AES-256-GCM **non
+ * extractible**. C'est cette forme — jamais les octets — qui peut être
+ * mémorisée dans IndexedDB si l'utilisateur l'autorise : le navigateur
+ * refuse ensuite `exportKey`, donc un script de la page ne peut pas
+ * exfiltrer la clé brute. Il pourrait en revanche l'**utiliser** sur place
+ * pour déchiffrer (même origine) : limite assumée et documentée §12.11.
+ * L'appelant doit effacer ses octets bruts après conversion.
+ */
+export async function importDataKey(raw: Uint8Array): Promise<CryptoKey> {
+  if (raw.length !== DATA_KEY_LENGTH) {
+    throw new Error(`Clé de données invalide : ${DATA_KEY_LENGTH} octets attendus.`);
+  }
+  return importAesKey(raw);
+}
+
+/** Vrai si la valeur est une `CryptoKey` AES-256-GCM non extractible utilisable. */
+export function isNonExtractableDataKey(value: unknown): value is CryptoKey {
+  if (typeof CryptoKey === "undefined" || !(value instanceof CryptoKey)) return false;
+  const algorithm = value.algorithm as AesKeyAlgorithm;
+  return (
+    value.extractable === false &&
+    algorithm.name === "AES-GCM" &&
+    algorithm.length === 256 &&
+    value.usages.includes("encrypt") &&
+    value.usages.includes("decrypt")
+  );
+}
+
+async function resolveAesKey(key: DataKeyMaterial): Promise<CryptoKey> {
+  return key instanceof Uint8Array ? importAesKey(key) : key;
+}
+
 async function encryptBytes(
-  keyBytes: Uint8Array,
+  keyMaterial: DataKeyMaterial,
   plaintext: Uint8Array,
   aad: string,
   iv: Uint8Array = crypto.getRandomValues(new Uint8Array(IV_LENGTH)),
@@ -138,7 +186,7 @@ async function encryptBytes(
   if (iv.length !== IV_LENGTH) {
     throw new Error(`IV invalide : ${IV_LENGTH} octets attendus.`);
   }
-  const key = await importAesKey(keyBytes);
+  const key = await resolveAesKey(keyMaterial);
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv: iv as BufferSource, additionalData: textEncoder.encode(aad) },
     key,
@@ -151,7 +199,7 @@ async function encryptBytes(
 }
 
 async function decryptBytes(
-  keyBytes: Uint8Array,
+  keyMaterial: DataKeyMaterial,
   stored: string,
   aad: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
@@ -164,7 +212,7 @@ async function decryptBytes(
   }
   const iv = packed.subarray(0, IV_LENGTH);
   const ciphertext = packed.subarray(IV_LENGTH);
-  const key = await importAesKey(keyBytes);
+  const key = await resolveAesKey(keyMaterial);
   let plaintext: ArrayBuffer;
   try {
     plaintext = await crypto.subtle.decrypt(
@@ -387,7 +435,7 @@ export function recoveryEntropyFromPhrase(phrase: string): Uint8Array {
  * inter-langages (voir DeterministicOptions).
  */
 export async function encryptText(
-  dataKey: Uint8Array,
+  dataKey: DataKeyMaterial,
   plaintext: string,
   aad: string,
   options: { iv?: Uint8Array } = {},
@@ -397,9 +445,35 @@ export async function encryptText(
 
 /** Déchiffre un texte stocké au format `e1.…`. Lève WrongSecretError si la clé ne convient pas. */
 export async function decryptText(
-  dataKey: Uint8Array,
+  dataKey: DataKeyMaterial,
   stored: string,
   aad: string,
 ): Promise<string> {
   return textDecoder.decode(await decryptBytes(dataKey, stored, aad));
+}
+
+/**
+ * Empreinte SHA-256 (hex) de l'enregistrement de clés courant. Sert à lier
+ * une clé mémorisée sur l'appareil (§12.11) aux enveloppes exactes au moment
+ * du déverrouillage : si la phrase de passe change sur un autre appareil, si
+ * les clés sont recréées ou si l'enregistrement disparaît, l'empreinte ne
+ * correspond plus et la clé d'appareil est invalidée au lieu de déverrouiller
+ * silencieusement avec une clé périmée. Ne contient aucun secret : les
+ * enveloppes et sels sont déjà stockés côté serveur.
+ */
+export async function keyRecordFingerprint(record: KeyRecord): Promise<string> {
+  const canonical = JSON.stringify([
+    record.version,
+    record.wrappedKeyPassphrase,
+    record.passphraseSalt,
+    record.wrappedKeyRecovery,
+    record.recoverySalt,
+    record.kdfParams.algo,
+    record.kdfParams.memoryKiB,
+    record.kdfParams.iterations,
+    record.kdfParams.parallelism,
+    record.kdfParams.hashLength,
+  ]);
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(canonical));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }

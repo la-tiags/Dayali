@@ -240,3 +240,10 @@ body {
   accent-color: var(--color-accent);
   flex: none;
 }
+
+.remember-device-warning {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-faint);
+  font-size: 13px;
+}

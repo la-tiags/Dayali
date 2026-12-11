@@ -8,20 +8,27 @@ import {
   unwrapWithRecovery,
   WrongSecretError,
 } from "../lib/crypto";
+import { deviceKeys } from "../lib/device-key";
 import { updatePassphraseWrap } from "../lib/keys";
+import { RememberDeviceCheckbox } from "./RememberDeviceCheckbox";
 
 interface UnlockProps {
   supabase: SupabaseClient;
   userId: string;
   record: KeyRecord;
-  onUnlocked: (dataKey: Uint8Array) => void;
+  onUnlocked: (dataKey: CryptoKey, rememberedOnDevice: boolean) => void;
 }
 
 /**
- * Déverrouillage de la clé de données, gardée ensuite en mémoire seulement
- * (pas d'IndexedDB dans cette tranche). Chemin principal : phrase de passe.
- * Chemin de secours : phrase de 12 mots, suivi d'une proposition de nouvelle
- * phrase de passe (ré-enveloppement, l'enveloppe de secours ne change pas).
+ * Déverrouillage de la clé de données. Par défaut, la clé convertie en
+ * `CryptoKey` non extractible ne vit qu'en mémoire ; la case opt-in
+ * « Rester déverrouillé sur cet appareil » (décochée par défaut) la
+ * mémorise dans IndexedDB (voir device-key.ts, §12.11). Chemin principal :
+ * phrase de passe. Chemin de secours : phrase de 12 mots, suivi d'une
+ * proposition de nouvelle phrase de passe (ré-enveloppement, l'enveloppe
+ * de secours ne change pas) ; la clé d'appareil est alors réécrite avec
+ * l'empreinte des nouvelles enveloppes, ou supprimée si la case est
+ * décochée — jamais d'état périmé silencieux.
  */
 export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
   const [mode, setMode] = useState<"passphrase" | "recovery" | "new-passphrase">("passphrase");
@@ -30,6 +37,7 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
   const [newPassphrase, setNewPassphrase] = useState("");
   const [confirmNewPassphrase, setConfirmNewPassphrase] = useState("");
   const [recoveredKey, setRecoveredKey] = useState<Uint8Array | null>(null);
+  const [rememberOnDevice, setRememberOnDevice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,14 +46,23 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
     setError(null);
     setBusy(true);
     try {
-      const dataKey = await unwrapWithPassphrase(record, passphrase);
+      const rawDataKey = await unwrapWithPassphrase(record, passphrase);
       setPassphrase("");
-      onUnlocked(dataKey);
+      const dataKey = await deviceKeys.finishUnlock({
+        userId,
+        record,
+        rawDataKey,
+        remember: rememberOnDevice,
+      });
+      rawDataKey.fill(0);
+      onUnlocked(dataKey, rememberOnDevice);
     } catch (caught) {
       setError(
         caught instanceof WrongSecretError
           ? "Phrase de passe incorrecte."
-          : "Déverrouillage impossible.",
+          : caught instanceof Error
+            ? caught.message
+            : "Déverrouillage impossible.",
       );
     } finally {
       setBusy(false);
@@ -88,12 +105,55 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
       return;
     }
     setBusy(true);
+    let passphraseUpdated = false;
     try {
       const updated = await rewrapWithPassphrase(record, recoveredKey, newPassphrase);
       await updatePassphraseWrap(supabase, userId, updated);
-      onUnlocked(recoveredKey);
+      passphraseUpdated = true;
+      const dataKey = await deviceKeys.finishUnlock({
+        userId,
+        record: updated,
+        rawDataKey: recoveredKey,
+        remember: rememberOnDevice,
+      });
+      recoveredKey.fill(0);
+      setRecoveredKey(null);
+      onUnlocked(dataKey, rememberOnDevice);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Mise à jour impossible.");
+      setError(
+        passphraseUpdated
+          ? "Nouvelle phrase de passe enregistrée, mais impossible d'appliquer le choix " +
+              "« rester déverrouillé » sur cet appareil. Décochez la case puis touchez " +
+              "« Plus tard » pour continuer sans mémoriser la clé."
+          : caught instanceof Error
+            ? caught.message
+            : "Mise à jour impossible.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSkipNewPassphrase() {
+    if (!recoveredKey) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const dataKey = await deviceKeys.finishUnlock({
+        userId,
+        record,
+        rawDataKey: recoveredKey,
+        remember: rememberOnDevice,
+      });
+      recoveredKey.fill(0);
+      setRecoveredKey(null);
+      onUnlocked(dataKey, rememberOnDevice);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Impossible d'appliquer le choix « rester déverrouillé » sur cet appareil.",
+      );
     } finally {
       setBusy(false);
     }
@@ -136,12 +196,22 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
               onChange={(event) => setConfirmNewPassphrase(event.target.value)}
             />
           </label>
+          <RememberDeviceCheckbox
+            checked={rememberOnDevice}
+            onChange={setRememberOnDevice}
+            disabled={busy}
+          />
           <button className="button button-primary" type="submit" disabled={busy}>
             {busy ? "Un instant…" : "Enregistrer et continuer"}
           </button>
         </form>
         <p className="switch-line">
-          <button type="button" className="link-button" onClick={() => onUnlocked(recoveredKey)}>
+          <button
+            type="button"
+            className="link-button"
+            disabled={busy}
+            onClick={() => void handleSkipNewPassphrase()}
+          >
             Plus tard
           </button>
         </p>
@@ -172,6 +242,11 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
               onChange={(event) => setRecoveryPhrase(event.target.value)}
             />
           </label>
+          <RememberDeviceCheckbox
+            checked={rememberOnDevice}
+            onChange={setRememberOnDevice}
+            disabled={busy}
+          />
           <button className="button button-primary" type="submit" disabled={busy}>
             {busy ? "Déverrouillage…" : "Déverrouiller avec la phrase de secours"}
           </button>
@@ -209,6 +284,11 @@ export function Unlock({ supabase, userId, record, onUnlocked }: UnlockProps) {
             onChange={(event) => setPassphrase(event.target.value)}
           />
         </label>
+        <RememberDeviceCheckbox
+          checked={rememberOnDevice}
+          onChange={setRememberOnDevice}
+          disabled={busy}
+        />
         <button className="button button-primary" type="submit" disabled={busy}>
           {busy ? "Déverrouillage…" : "Déverrouiller"}
         </button>

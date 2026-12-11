@@ -162,15 +162,17 @@ export const tauriIpc: IpcApi = {
 
   syncEncryptionStatus: () => invoke<SyncEncryptionStatus>("sync_encryption_status"),
 
-  syncSetupEncryption: (passphrase: string) =>
-    invoke<SyncEncryptionSetup>("sync_setup_encryption", { passphrase }),
+  syncSetupEncryption: (passphrase: string, rememberOnDevice = false) =>
+    invoke<SyncEncryptionSetup>("sync_setup_encryption", { passphrase, rememberOnDevice }),
 
-  syncUnlock: (passphrase: string) => invoke<SyncEncryptionStatus>("sync_unlock", { passphrase }),
+  syncUnlock: (passphrase: string, rememberOnDevice = false) =>
+    invoke<SyncEncryptionStatus>("sync_unlock", { passphrase, rememberOnDevice }),
 
-  syncUnlockRecovery: (phrase: string, newPassphrase?: string) =>
+  syncUnlockRecovery: (phrase: string, newPassphrase?: string, rememberOnDevice = false) =>
     invoke<SyncEncryptionStatus>("sync_unlock_recovery", {
       phrase,
       newPassphrase: newPassphrase ?? null,
+      rememberOnDevice,
     }),
 
   syncLock: () => invoke<SyncStatus>("sync_lock"),

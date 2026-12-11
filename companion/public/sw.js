@@ -3,14 +3,16 @@
 // Périmètre volontairement minimal : rendre la PWA
 // installable et ouvrir l'écran même hors ligne. Aucune donnée utilisateur
 // n'est mise en cache ici (les réponses Supabase ne sont jamais interceptées :
-// seules les requêtes GET de même origine le sont), et la clé de
-// déchiffrement ne vit qu'en mémoire de la page (pas d'IndexedDB) — le cache
-// appareil pour le déchiffrage des notifications push viendra en phase 3.
+// seules les requêtes GET de même origine le sont). La clé de déchiffrement
+// vit en mémoire de la page, et dans IndexedDB seulement si l'utilisateur a
+// coché l'opt-in « Rester déverrouillé sur cet appareil » (clé non
+// extractible, voir src/lib/device-key.ts) ; ce service worker n'y touche
+// pas. Le déchiffrage des notifications push viendra en phase 3.
 //
 // Les URL sont relatives au scope du service worker pour fonctionner aussi
 // bien à la racine (dev) que sous /Dayali/ (GitHub Pages).
 
-const CACHE_NAME = "dayali-companion-shell-v2";
+const CACHE_NAME = "dayali-companion-shell-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
