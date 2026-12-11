@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
+use dayali_crypto::DataKey;
+
 use crate::error::DayaliError;
 use crate::models::common::{AppPaths, VaultInfo};
 use crate::models::machine::MachineProfile;
@@ -45,6 +47,22 @@ pub enum LocalSlot {
     Broken(DayaliError),
 }
 
+/// Clé de chiffrement E2E déverrouillée, liée au vault et au compte pour
+/// lesquels elle a été déverrouillée.
+///
+/// **Mémoire seule, jamais persistée** (ni trousseau, ni vault, ni disque) :
+/// la session Supabase du trousseau donne déjà accès au chiffré ; y mettre
+/// aussi la clé de données ferait d'une compromission du trousseau une
+/// compromission du clair, ce qui annulerait le E2E face à un attaquant
+/// local. Le prix est une phrase de passe à chaque lancement de l'app avant
+/// la première synchro — acceptable, la synchro est manuelle. Voir
+/// docs/DAYALI-COMPAGNON.md §12.5.
+pub struct UnlockedEncryption {
+    pub vault_id: String,
+    pub user_id: String,
+    pub key: DataKey,
+}
+
 pub struct AppState {
     pub paths: AppPaths,
     pub local_path: PathBuf,
@@ -54,6 +72,7 @@ pub struct AppState {
     local: Mutex<LocalSlot>,
     vault: RwLock<Option<OpenVault>>,
     writes: Mutex<()>,
+    encryption: Mutex<Option<UnlockedEncryption>>,
 }
 
 impl AppState {
@@ -72,6 +91,7 @@ impl AppState {
             local: Mutex::new(local),
             vault: RwLock::new(None),
             writes: Mutex::new(()),
+            encryption: Mutex::new(None),
         }
     }
 
@@ -121,12 +141,63 @@ impl AppState {
     }
 
     pub fn replace_vault(&self, vault: Option<OpenVault>) -> Result<(), DayaliError> {
+        // Changer ou fermer le vault verrouille le chiffrement : la clé
+        // déverrouillée appartenait au vault précédent.
+        self.clear_encryption_key()?;
         let mut guard = self
             .vault
             .write()
             .map_err(|_| DayaliError::internal("état du vault empoisonné"))?;
         *guard = vault;
         Ok(())
+    }
+
+    /// Enregistre la clé déverrouillée pour ce vault et ce compte.
+    pub fn set_encryption_key(
+        &self,
+        vault_id: String,
+        user_id: String,
+        key: DataKey,
+    ) -> Result<(), DayaliError> {
+        let mut guard = self
+            .encryption
+            .lock()
+            .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
+        *guard = Some(UnlockedEncryption {
+            vault_id,
+            user_id,
+            key,
+        });
+        Ok(())
+    }
+
+    /// Verrouille le chiffrement : la clé est effacée de la mémoire.
+    pub fn clear_encryption_key(&self) -> Result<(), DayaliError> {
+        let mut guard = self
+            .encryption
+            .lock()
+            .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
+        *guard = None;
+        Ok(())
+    }
+
+    /// Clé déverrouillée pour ce vault et ce compte, `None` si verrouillée
+    /// ou déverrouillée pour un autre vault/compte.
+    pub fn encryption_key(
+        &self,
+        vault_id: &str,
+        user_id: &str,
+    ) -> Result<Option<DataKey>, DayaliError> {
+        let guard = self
+            .encryption
+            .lock()
+            .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
+        Ok(match guard.as_ref() {
+            Some(unlocked) if unlocked.vault_id == vault_id && unlocked.user_id == user_id => {
+                Some(unlocked.key.clone())
+            }
+            _ => None,
+        })
     }
 }
 

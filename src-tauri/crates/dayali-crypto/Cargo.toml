@@ -1,0 +1,21 @@
+[package]
+name = "dayali-crypto"
+version = "0.1.0"
+description = "Chiffrement de bout en bout DayaliCompagnon (format e1, vecteurs e2e-v1)"
+authors = ["Tiago"]
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+argon2 = "=0.6.0"
+aes-gcm = "=0.11.1"
+base64 = "=0.23.1"
+bip39 = { version = "=3.0.0", default-features = false, features = ["french", "alloc"] }
+getrandom = "=0.4.4"
+serde = { version = "1", features = ["derive"] }
+unicode-normalization = "=0.1.26"
+zeroize = { version = "=1.9.2", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

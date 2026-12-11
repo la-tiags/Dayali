@@ -145,6 +145,11 @@ pub fn run() {
             commands::sync::sync_link,
             commands::sync::sync_unlink,
             commands::sync::sync_now,
+            commands::sync::sync_encryption_status,
+            commands::sync::sync_setup_encryption,
+            commands::sync::sync_unlock,
+            commands::sync::sync_unlock_recovery,
+            commands::sync::sync_lock,
         ])
         .run(tauri::generate_context!())
         .expect("échec du lancement de Dayali");

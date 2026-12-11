@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
-import type { SyncReport, SyncStatus } from "../../lib/contracts/types";
+import type { SyncEncryptionState, SyncReport, SyncStatus } from "../../lib/contracts/types";
 import { getIpc } from "../../lib/ipc";
 import styles from "./SyncPanel.module.css";
 
@@ -36,6 +36,11 @@ function reportSummary(report: SyncReport): string {
  * session : l'utilisateur s'y reconnecte (l'URL est pré-remplie, la clé anon
  * et le mot de passe sont à saisir de nouveau). Le mot de passe n'est jamais
  * conservé : il est effacé du formulaire dès la liaison réussie.
+ *
+ * Les titres sont chiffrés de bout en bout (E2E, §12 du doc DayaliCompagnon) :
+ * la clé vit en mémoire seule, déverrouillée par phrase de passe (ou phrase
+ * de secours) à chaque lancement. Verrouillé ou non configuré, la
+ * synchronisation du contenu est refusée — aucun envoi en clair, jamais.
  */
 export function SyncPanel() {
   const urlId = useId();
@@ -51,6 +56,23 @@ export function SyncPanel() {
   const [linking, setLinking] = useState(false);
   const [formError, setFormError] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const setupPassphraseId = useId();
+  const setupConfirmId = useId();
+  const unlockPassphraseId = useId();
+  const recoveryPhraseId = useId();
+  const recoveryNewPassphraseId = useId();
+  const [encryptionState, setEncryptionState] = useState<SyncEncryptionState | null>(null);
+  const [encryptionError, setEncryptionError] = useState("");
+  const [encryptionBusy, setEncryptionBusy] = useState(false);
+  const [setupPassphrase, setSetupPassphrase] = useState("");
+  const [setupConfirm, setSetupConfirm] = useState("");
+  const [unlockPassphrase, setUnlockPassphrase] = useState("");
+  const [showRecoveryForm, setShowRecoveryForm] = useState(false);
+  const [recoveryInput, setRecoveryInput] = useState("");
+  const [recoveryNewPassphrase, setRecoveryNewPassphrase] = useState("");
+  // Phrase de secours affichée une seule fois après configuration initiale.
+  const [setupRecoveryPhrase, setSetupRecoveryPhrase] = useState<string | null>(null);
+  const [recoverySaved, setRecoverySaved] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [actionError, setActionError] = useState("");
   const [report, setReport] = useState<SyncReport | null>(null);
@@ -64,6 +86,23 @@ export function SyncPanel() {
       // le mot de passe sont à saisir de nouveau.
       if (next.linked && next.supabaseHost) {
         setSupabaseUrl(`https://${next.supabaseHost}`);
+      }
+      if (next.linked && next.sessionPresent) {
+        if (next.encryptionUnlocked) {
+          setEncryptionState("unlocked");
+          setEncryptionError("");
+        } else {
+          try {
+            const encryption = await getIpc().syncEncryptionStatus();
+            setEncryptionState(encryption.state);
+            setEncryptionError("");
+          } catch (reason) {
+            setEncryptionState(null);
+            setEncryptionError(messageOf(reason, "Impossible de lire l'état du chiffrement."));
+          }
+        }
+      } else {
+        setEncryptionState(null);
       }
     } catch (reason) {
       setStatus(null);
@@ -99,6 +138,7 @@ export function SyncPanel() {
       setAnonKey("");
       setPassword("");
       setReport(null);
+      await load();
     } catch (reason) {
       setFormError(messageOf(reason, "La liaison a échoué."));
     } finally {
@@ -127,10 +167,89 @@ export function SyncPanel() {
       const next = await getIpc().syncUnlink();
       setStatus(next);
       setReport(null);
+      setEncryptionState(null);
+      setSetupRecoveryPhrase(null);
     } catch (reason) {
       setActionError(messageOf(reason, "La déliaison a échoué."));
     } finally {
       setUnlinking(false);
+    }
+  };
+
+  const setupEncryption = async () => {
+    if (setupPassphrase.length < 10) {
+      setEncryptionError("Phrase de passe trop courte : 10 caractères minimum.");
+      return;
+    }
+    if (setupPassphrase !== setupConfirm) {
+      setEncryptionError("Les deux phrases de passe ne correspondent pas.");
+      return;
+    }
+    setEncryptionBusy(true);
+    setEncryptionError("");
+    try {
+      const setup = await getIpc().syncSetupEncryption(setupPassphrase);
+      setSetupPassphrase("");
+      setSetupConfirm("");
+      setRecoverySaved(false);
+      setSetupRecoveryPhrase(setup.recoveryPhrase);
+      setEncryptionState("unlocked");
+    } catch (reason) {
+      setEncryptionError(messageOf(reason, "La configuration du chiffrement a échoué."));
+    } finally {
+      setEncryptionBusy(false);
+    }
+  };
+
+  const unlock = async () => {
+    setEncryptionBusy(true);
+    setEncryptionError("");
+    try {
+      const next = await getIpc().syncUnlock(unlockPassphrase);
+      setUnlockPassphrase("");
+      setEncryptionState(next.state);
+    } catch (reason) {
+      setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
+    } finally {
+      setEncryptionBusy(false);
+    }
+  };
+
+  const unlockRecovery = async () => {
+    if (recoveryNewPassphrase !== "" && recoveryNewPassphrase.length < 10) {
+      setEncryptionError("Phrase de passe trop courte : 10 caractères minimum.");
+      return;
+    }
+    setEncryptionBusy(true);
+    setEncryptionError("");
+    try {
+      const next = await getIpc().syncUnlockRecovery(
+        recoveryInput,
+        recoveryNewPassphrase === "" ? undefined : recoveryNewPassphrase,
+      );
+      setRecoveryInput("");
+      setRecoveryNewPassphrase("");
+      setShowRecoveryForm(false);
+      setEncryptionState(next.state);
+    } catch (reason) {
+      setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
+    } finally {
+      setEncryptionBusy(false);
+    }
+  };
+
+  const lock = async () => {
+    setEncryptionBusy(true);
+    setEncryptionError("");
+    try {
+      const next = await getIpc().syncLock();
+      setStatus(next);
+      setEncryptionState("locked");
+      setReport(null);
+    } catch (reason) {
+      setEncryptionError(messageOf(reason, "Le verrouillage a échoué."));
+    } finally {
+      setEncryptionBusy(false);
     }
   };
 
@@ -180,14 +299,243 @@ export function SyncPanel() {
           <p className={styles.muted}>
             Compte : {status.userId} · {status.knownRemoteCount} rappel(s) connu(s) à distance.
           </p>
+
+          {encryptionError && (
+            <p className={styles.error} role="alert">
+              {encryptionError}
+            </p>
+          )}
+
+          {setupRecoveryPhrase && (
+            <div className={styles.form}>
+              <p className={styles.label}>Votre phrase de secours</p>
+              <p className={styles.muted}>
+                Ces 12 mots sont le seul moyen de retrouver vos données si vous oubliez votre phrase
+                de passe. Ils ne seront <strong>plus jamais affichés</strong>. Notez-les sur papier,
+                dans l'ordre, et gardez-les en lieu sûr. Ne les partagez avec personne : quiconque
+                les possède peut déchiffrer vos données.
+              </p>
+              <p className={styles.recoveryPhrase}>{setupRecoveryPhrase}</p>
+              <label className={styles.checkboxLine}>
+                <input
+                  type="checkbox"
+                  checked={recoverySaved}
+                  onChange={(event) => setRecoverySaved(event.target.checked)}
+                />
+                <span>
+                  J'ai noté ma phrase de secours en lieu sûr. Je comprends qu'elle ne sera plus
+                  affichée.
+                </span>
+              </label>
+              <div className={styles.formActions}>
+                <Button
+                  variant="primary"
+                  disabled={!recoverySaved}
+                  onClick={() => setSetupRecoveryPhrase(null)}
+                >
+                  Continuer
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!setupRecoveryPhrase && encryptionState === "not-configured" && (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void setupEncryption();
+              }}
+            >
+              <p className={styles.muted}>
+                Vos rappels sont chiffrés de bout en bout avec une clé propre à votre compte,
+                générée sur cet appareil. Votre phrase de passe la verrouille : elle ne quitte
+                jamais votre appareil, et sans elle (ni la phrase de secours de l'étape suivante),
+                personne — pas même l'opérateur du service — ne peut lire vos données. Tant que le
+                chiffrement n'est pas activé, aucune synchronisation n'a lieu.
+              </p>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={setupPassphraseId}>
+                  Phrase de passe de chiffrement
+                </label>
+                <input
+                  id={setupPassphraseId}
+                  className={styles.input}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={10}
+                  value={setupPassphrase}
+                  onChange={(event) => setSetupPassphrase(event.target.value)}
+                />
+                <p className={styles.hint}>
+                  10 caractères minimum. Différente du mot de passe du compte : c'est elle qui
+                  protège vos données.
+                </p>
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={setupConfirmId}>
+                  Confirmez la phrase de passe
+                </label>
+                <input
+                  id={setupConfirmId}
+                  className={styles.input}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={10}
+                  value={setupConfirm}
+                  onChange={(event) => setSetupConfirm(event.target.value)}
+                />
+              </div>
+              <div className={styles.formActions}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={encryptionBusy || setupPassphrase === "" || setupConfirm === ""}
+                >
+                  {encryptionBusy ? "Activation…" : "Activer le chiffrement"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {!setupRecoveryPhrase && encryptionState === "locked" && !showRecoveryForm && (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void unlock();
+              }}
+            >
+              <p className={styles.muted}>
+                Chiffrement verrouillé : déverrouillez pour synchroniser. La clé reste en mémoire
+                seule et sera redemandée à chaque lancement de l'application.
+              </p>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={unlockPassphraseId}>
+                  Phrase de passe de chiffrement
+                </label>
+                <input
+                  id={unlockPassphraseId}
+                  className={styles.input}
+                  type="password"
+                  autoComplete="current-password"
+                  value={unlockPassphrase}
+                  onChange={(event) => setUnlockPassphrase(event.target.value)}
+                />
+              </div>
+              <div className={styles.formActions}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setEncryptionError("");
+                    setShowRecoveryForm(true);
+                  }}
+                >
+                  Phrase de passe oubliée ?
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={encryptionBusy || unlockPassphrase === ""}
+                >
+                  {encryptionBusy ? "Déverrouillage…" : "Déverrouiller"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {!setupRecoveryPhrase && encryptionState === "locked" && showRecoveryForm && (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void unlockRecovery();
+              }}
+            >
+              <p className={styles.muted}>
+                Saisissez vos 12 mots de secours, dans l'ordre. Vous pouvez définir une nouvelle
+                phrase de passe au passage.
+              </p>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={recoveryPhraseId}>
+                  Phrase de secours (12 mots)
+                </label>
+                <input
+                  id={recoveryPhraseId}
+                  className={styles.input}
+                  type="text"
+                  autoComplete="off"
+                  value={recoveryInput}
+                  onChange={(event) => setRecoveryInput(event.target.value)}
+                />
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={recoveryNewPassphraseId}>
+                  Nouvelle phrase de passe (optionnel)
+                </label>
+                <input
+                  id={recoveryNewPassphraseId}
+                  className={styles.input}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={10}
+                  value={recoveryNewPassphrase}
+                  onChange={(event) => setRecoveryNewPassphrase(event.target.value)}
+                />
+              </div>
+              <div className={styles.formActions}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setEncryptionError("");
+                    setShowRecoveryForm(false);
+                  }}
+                >
+                  Retour à la phrase de passe
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={encryptionBusy || recoveryInput.trim() === ""}
+                >
+                  {encryptionBusy ? "Déverrouillage…" : "Déverrouiller avec la phrase de secours"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {!setupRecoveryPhrase && encryptionState === "unlocked" && (
+            <p className={styles.muted} role="status">
+              Chiffrement déverrouillé : les titres partent chiffrés, seuls vous pouvez les lire.
+            </p>
+          )}
+
           <div className={styles.formActions}>
-            <Button variant="primary" onClick={() => void syncNow()} disabled={syncing}>
+            <Button
+              variant="primary"
+              onClick={() => void syncNow()}
+              disabled={syncing || encryptionState !== "unlocked" || setupRecoveryPhrase !== null}
+            >
               {syncing ? "Synchronisation…" : "Synchroniser maintenant"}
             </Button>
+            {encryptionState === "unlocked" && !setupRecoveryPhrase && (
+              <Button
+                variant="secondary"
+                onClick={() => void lock()}
+                disabled={encryptionBusy || syncing}
+              >
+                Verrouiller le chiffrement
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => void unlink()} disabled={unlinking}>
               Délier le vault
             </Button>
           </div>
+          {encryptionState !== "unlocked" && (
+            <p className={styles.hint}>
+              La synchronisation exige le chiffrement déverrouillé : aucun titre ne part en clair.
+            </p>
+          )}
           {report && (
             <p className={styles.muted} role="status">
               Dernière synchronisation : {reportSummary(report)}.

@@ -24,6 +24,8 @@ import type {
   ReminderList,
   RemindersFilter,
   Sha256,
+  SyncEncryptionSetup,
+  SyncEncryptionStatus,
   SyncLinkInput,
   SyncReport,
   SyncStatus,
@@ -205,8 +207,18 @@ export interface IpcApi {
   syncLink(input: SyncLinkInput): Promise<SyncStatus>;
   /** Délie le vault (session du trousseau effacée, curseurs conservés). */
   syncUnlink(): Promise<SyncStatus>;
-  /** Échange complet : pull puis push des rappels. */
+  /** Échange complet : pull puis push des rappels. Refuse si le chiffrement est verrouillé. */
   syncNow(): Promise<SyncReport>;
+  /** État du chiffrement E2E : non configuré (premier appareil), verrouillé ou déverrouillé. */
+  syncEncryptionStatus(): Promise<SyncEncryptionStatus>;
+  /** Configuration initiale (premier appareil) : crée les clés, rend la phrase de secours une fois. */
+  syncSetupEncryption(passphrase: string): Promise<SyncEncryptionSetup>;
+  /** Déverrouille avec la phrase de passe. */
+  syncUnlock(passphrase: string): Promise<SyncEncryptionStatus>;
+  /** Déverrouille avec la phrase de secours, nouvelle phrase de passe optionnelle. */
+  syncUnlockRecovery(phrase: string, newPassphrase?: string): Promise<SyncEncryptionStatus>;
+  /** Verrouille : efface la clé de la mémoire. */
+  syncLock(): Promise<SyncStatus>;
 
   // Photo d'accueil Unsplash (mode en ligne optionnel). La clé de l'app reste en Rust.
   /** `null` sans clé ; l'UI garde alors la photo Wikimedia embarquée. */

@@ -9,7 +9,12 @@ import { SyncPanel } from "./SyncPanel";
 const NOW = new Date("2026-12-11T09:00:00.000Z");
 const PROJECT_URL = "https://abcdef.supabase.co";
 
-function setup(options: { syncBinding?: SyncBinding } = {}) {
+function setup(
+  options: {
+    syncBinding?: SyncBinding;
+    syncEncryption?: { passphrase: string; recoveryPhrase: string };
+  } = {},
+) {
   const ipc = createMockIpc({
     timeZone: "Europe/Paris",
     now: () => NOW,
@@ -95,6 +100,27 @@ describe("SyncPanel", () => {
     await user.click(screen.getByRole("button", { name: "Lier le vault" }));
     await screen.findByRole("button", { name: "Synchroniser maintenant" });
 
+    // Premier appareil : le chiffrement doit être activé avant tout échange.
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeDisabled();
+    await user.type(
+      screen.getByLabelText("Phrase de passe de chiffrement"),
+      "phrase-de-passe-solide",
+    );
+    await user.type(
+      screen.getByLabelText("Confirmez la phrase de passe"),
+      "phrase-de-passe-solide",
+    );
+    await user.click(screen.getByRole("button", { name: "Activer le chiffrement" }));
+
+    // Phrase de secours affichée une fois, confirmation exigée.
+    expect(await screen.findByText(/Votre phrase de secours/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continuer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Continuer" }));
+    expect(screen.queryByText(/Votre phrase de secours/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeEnabled();
+
     await user.click(screen.getByRole("button", { name: "Synchroniser maintenant" }));
     expect(await screen.findByText(/0 poussé · 0 récupéré/)).toBeInTheDocument();
     expect(screen.getByText(/synchronisée le/)).toBeInTheDocument();
@@ -130,5 +156,84 @@ describe("SyncPanel", () => {
     await waitFor(async () => {
       expect((await ipc.syncStatus()).sessionPresent).toBe(true);
     });
+  });
+
+  it("verrouillé : refuse la synchro, mauvaise phrase explicite, bonne phrase déverrouille", async () => {
+    const user = userEvent.setup();
+    const ipc = setup({
+      syncEncryption: {
+        passphrase: "phrase-de-passe-solide",
+        recoveryPhrase:
+          "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire",
+      },
+    });
+    await screen.findByText(/Aucune synchronisation pour l'instant/);
+    await fillLinkForm(user);
+    await user.click(screen.getByRole("button", { name: "Lier le vault" }));
+
+    expect(await screen.findByText(/Chiffrement verrouillé/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeDisabled();
+    // Refus côté IPC aussi : jamais d'échange verrouillé.
+    await expect(ipc.syncNow()).rejects.toThrow(/aucun envoi en clair/);
+
+    await user.type(screen.getByLabelText("Phrase de passe de chiffrement"), "mauvaise-phrase");
+    await user.click(screen.getByRole("button", { name: "Déverrouiller" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/incorrecte/);
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeDisabled();
+
+    await user.clear(screen.getByLabelText("Phrase de passe de chiffrement"));
+    await user.type(
+      screen.getByLabelText("Phrase de passe de chiffrement"),
+      "phrase-de-passe-solide",
+    );
+    await user.click(screen.getByRole("button", { name: "Déverrouiller" }));
+    expect(await screen.findByText(/Chiffrement déverrouillé/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeEnabled();
+
+    // Verrouillage explicite : la synchro redevient impossible.
+    await user.click(screen.getByRole("button", { name: "Verrouiller le chiffrement" }));
+    expect(await screen.findByText(/Chiffrement verrouillé/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Synchroniser maintenant" })).toBeDisabled();
+  });
+
+  it("déverrouille avec la phrase de secours et définit une nouvelle phrase de passe", async () => {
+    const user = userEvent.setup();
+    const ipc = setup({
+      syncEncryption: {
+        passphrase: "ancienne-phrase-oubliee",
+        recoveryPhrase:
+          "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire",
+      },
+    });
+    await screen.findByText(/Aucune synchronisation pour l'instant/);
+    await fillLinkForm(user);
+    await user.click(screen.getByRole("button", { name: "Lier le vault" }));
+    await screen.findByText(/Chiffrement verrouillé/);
+
+    await user.click(screen.getByRole("button", { name: "Phrase de passe oubliée ?" }));
+    await user.type(screen.getByLabelText("Phrase de secours (12 mots)"), "mots incorrects");
+    await user.click(
+      screen.getByRole("button", { name: "Déverrouiller avec la phrase de secours" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/incorrecte/);
+
+    await user.clear(screen.getByLabelText("Phrase de secours (12 mots)"));
+    await user.type(
+      screen.getByLabelText("Phrase de secours (12 mots)"),
+      "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire",
+    );
+    await user.type(
+      screen.getByLabelText("Nouvelle phrase de passe (optionnel)"),
+      "nouvelle-phrase-solide",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Déverrouiller avec la phrase de secours" }),
+    );
+    expect(await screen.findByText(/Chiffrement déverrouillé/)).toBeInTheDocument();
+
+    // L'ancienne phrase ne marche plus, la nouvelle oui.
+    await ipc.syncLock();
+    await expect(ipc.syncUnlock("ancienne-phrase-oubliee")).rejects.toThrow(/incorrecte/);
+    await expect(ipc.syncUnlock("nouvelle-phrase-solide")).resolves.toEqual({ state: "unlocked" });
   });
 });

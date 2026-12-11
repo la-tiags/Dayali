@@ -93,10 +93,33 @@ pub struct SyncStatus {
     /// `false` sur une autre machine même si le vault est lié : l'utilisateur
     /// doit s'y reconnecter.
     pub session_present: bool,
+    /// `true` si la clé de chiffrement E2E est déverrouillée en mémoire sur
+    /// cette machine (jamais persistée : voir §12.5 de la doc). Sans elle,
+    /// `sync_now` refuse plutôt que d'envoyer du clair.
+    pub encryption_unlocked: bool,
     /// Dernière synchro réussie (fin de `sync_now`), `null` si jamais.
     pub last_synced_at: Option<String>,
     /// Nombre de rappels connus à distance au dernier échange.
     pub known_remote_count: usize,
+}
+
+/// État du chiffrement E2E pour l'UI, après lecture de `user_keys`.
+///
+/// `state` : `not-configured` (aucun enregistrement de clés pour ce compte :
+/// premier appareil, configuration à faire), `locked` (enregistrement
+/// présent, clé non déverrouillée sur cette machine), `unlocked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncEncryptionStatus {
+    pub state: String,
+}
+
+/// Résultat de la configuration initiale du chiffrement : la phrase de
+/// secours, affichée **une seule fois** par l'UI puis oubliée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncEncryptionSetup {
+    pub recovery_phrase: String,
 }
 
 /// Compte rendu d'un échange `sync_now`.

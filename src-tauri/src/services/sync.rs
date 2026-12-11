@@ -19,14 +19,21 @@
 //!    échoue et les curseurs ne bougent pas (le travail local, lui, est déjà
 //!    appliqué et idempotent).
 //!
-//! Chiffrement : aucun. Les données partent en clair (TLS) vers Supabase et y
-//! sont stockées en clair (voir docs/DAYALI-COMPAGNON.md §9).
+//! Chiffrement : de bout en bout, obligatoire. Les titres partent chiffrés
+//! (format `e1.`, crate `dayali-crypto`, vecteurs e2e-v1) et sont déchiffrés
+//! à la réception ; les titres en clair hérités sont lus tels quels et
+//! re-chiffrés au prochain envoi modifié. `sync_once` exige la clé
+//! déverrouillée : sans elle, aucun échange n'a lieu — jamais d'envoi en
+//! clair par accident (c'est le cœur du gel, docs/DAYALI-COMPAGNON.md §12.5).
+//! Restent en clair côté serveur, par conception : identifiants, échéance,
+//! fait/non fait, liste, tri, horodatages de synchro (§12.3).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use dayali_crypto::{aad, CryptoError, DataKey, KeyRecord};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DayaliError, ErrorCode};
@@ -106,6 +113,7 @@ pub fn write_binding(
 pub fn status_of(
     binding: Option<&SyncBinding>,
     session_present: bool,
+    encryption_unlocked: bool,
 ) -> crate::models::sync::SyncStatus {
     match binding {
         Some(binding) if binding.linked => crate::models::sync::SyncStatus {
@@ -116,6 +124,7 @@ pub fn status_of(
             }),
             user_id: binding.user_id.clone(),
             session_present,
+            encryption_unlocked,
             last_synced_at: [binding.last_pull_at.clone(), binding.last_push_at.clone()]
                 .into_iter()
                 .flatten()
@@ -127,6 +136,7 @@ pub fn status_of(
             supabase_host: None,
             user_id: None,
             session_present: false,
+            encryption_unlocked: false,
             last_synced_at: None,
             known_remote_count: 0,
         },
@@ -212,12 +222,13 @@ pub fn jwt_expires_at(token: &str) -> Option<i64> {
 // Lignes distantes
 // ---------------------------------------------------------------------------
 
-/// Ligne `reminders` telle qu'échangée avec PostgREST.
+/// Ligne `reminders` telle qu'échangée avec PostgREST (colonnes snake_case,
+/// comme la table). `title` est le titre **stocké** : chiffré `e1.…`, ou en
+/// clair hérité pour les lignes écrites avant le chiffrement.
 ///
 /// `updated_at` est **lu** (curseurs, comparaisons) mais jamais envoyé : le
 /// trigger côté serveur l'impose à `now()` à chaque écriture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RemoteReminderRow {
     pub id: String,
     pub user_id: String,
@@ -236,7 +247,6 @@ pub struct RemoteReminderRow {
 /// Ligne `agenda_events` (table créée en tranche 1, moteur en phase 2).
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RemoteAgendaEventRow {
     pub id: String,
     pub user_id: String,
@@ -248,6 +258,51 @@ pub struct RemoteAgendaEventRow {
     #[serde(skip_serializing, default)]
     pub updated_at: String,
     pub deleted_at: Option<String>,
+}
+
+/// Ligne `user_keys` telle qu'échangée avec PostgREST (snake_case, migration
+/// 0002). Ne contient que des enveloppes : inutilisable sans phrase de passe
+/// ni phrase de secours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserKeysRow {
+    pub user_id: String,
+    pub version: u32,
+    pub wrapped_key_passphrase: String,
+    pub passphrase_salt: String,
+    pub wrapped_key_recovery: String,
+    pub recovery_salt: String,
+    pub kdf_params: dayali_crypto::KdfParams,
+    #[serde(skip_serializing, default)]
+    pub created_at: String,
+    #[serde(skip_serializing, default)]
+    pub updated_at: String,
+}
+
+impl UserKeysRow {
+    pub fn to_record(&self) -> KeyRecord {
+        KeyRecord {
+            version: self.version,
+            wrapped_key_passphrase: self.wrapped_key_passphrase.clone(),
+            passphrase_salt: self.passphrase_salt.clone(),
+            wrapped_key_recovery: self.wrapped_key_recovery.clone(),
+            recovery_salt: self.recovery_salt.clone(),
+            kdf_params: self.kdf_params.clone(),
+        }
+    }
+
+    pub fn from_record(user_id: &str, record: &KeyRecord) -> Self {
+        Self {
+            user_id: user_id.to_string(),
+            version: record.version,
+            wrapped_key_passphrase: record.wrapped_key_passphrase.clone(),
+            passphrase_salt: record.passphrase_salt.clone(),
+            wrapped_key_recovery: record.wrapped_key_recovery.clone(),
+            recovery_salt: record.recovery_salt.clone(),
+            kdf_params: record.kdf_params.clone(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -322,14 +377,55 @@ pub fn reminder_to_row(
     })
 }
 
+/// Titre local de remplacement quand un titre distant chiffré est
+/// illisible (mauvaise clé, corruption) : même libellé que le web (§12.8).
+/// Le chiffré d'origine est préservé à l'envoi tant que l'utilisateur n'a
+/// pas renommé le rappel (voir `push_reminders`).
+pub const UNREADABLE_TITLE: &str = "Titre illisible (clé de chiffrement différente)";
+
+/// Titre distant stocké → titre en clair. Le clair hérité (écrit avant le
+/// chiffrement) est lu tel quel ; le chiffré `e1.…` est déchiffré.
+/// `Err` = illisible avec cette clé.
+pub fn decrypt_remote_title(key: &DataKey, stored: &str) -> Result<String, CryptoError> {
+    if dayali_crypto::is_encrypted(stored) {
+        dayali_crypto::decrypt_text(key, stored, aad::REMINDER_TITLE)
+    } else {
+        Ok(stored.to_string())
+    }
+}
+
+/// Chiffre le titre d'une ligne avant envoi. Toujours, sans exception :
+/// aucun titre ne part en clair une fois la clé déverrouillée.
+fn encrypt_row_title(row: &mut RemoteReminderRow, key: &DataKey) -> Result<(), DayaliError> {
+    row.title =
+        dayali_crypto::encrypt_text(key, &row.title, aad::REMINDER_TITLE).map_err(crypto_error)?;
+    Ok(())
+}
+
+/// Traduit une erreur crypto en erreur applicative, sans secret ni contenu.
+pub fn crypto_error(error: CryptoError) -> DayaliError {
+    match error {
+        CryptoError::WrongSecret => DayaliError::new(
+            ErrorCode::Unauthorized,
+            "phrase de passe ou phrase de secours incorrecte",
+        ),
+        CryptoError::Random => {
+            DayaliError::internal("générateur aléatoire du système indisponible")
+        }
+        other => DayaliError::new(ErrorCode::SchemaInvalid, other.to_string()),
+    }
+}
+
 /// Ligne distante → rappel local.
 ///
 /// `existing` (fichier local, s'il existe) fournit ce que la ligne ne porte
 /// pas : `createdAt`, `notes`, `projectId`, récurrence. `effective_list_id`
 /// est la liste à utiliser (la liste distante, ou la liste par défaut si elle
-/// n'existe pas localement — décidée par l'appelant).
+/// n'existe pas localement — décidée par l'appelant). `title` est le titre
+/// **déchiffré** (ou le placeholder si illisible), jamais le titre stocké.
 pub fn row_to_reminder(
     row: &RemoteReminderRow,
+    title: String,
     existing: Option<&Reminder>,
     effective_list_id: &str,
     machine_id: &str,
@@ -365,7 +461,7 @@ pub fn row_to_reminder(
         schema_version: crate::models::common::SCHEMA_VERSION,
         id: row.id.clone(),
         list_id: effective_list_id.to_string(),
-        title: row.title.clone(),
+        title,
         notes: existing.and_then(|reminder| reminder.notes.clone()),
         status,
         due_date,
@@ -427,8 +523,18 @@ fn due_instant_to_local(
 /// Égalité des champs synchronisés (hors `updated_at`, qui bouge à chaque
 /// écriture serveur). Sert à ne pas re-pousser une ligne qui vient d'être
 /// tirée, sinon le trigger `updated_at` distant tournerait en boucle.
-pub fn rows_equal_for_sync(local: &RemoteReminderRow, remote: &RemoteReminderRow) -> bool {
-    local.title == remote.title
+///
+/// Les titres sont comparés **en clair** : la ligne locale porte le titre en
+/// clair, la ligne distante le titre stocké (chiffré, IV aléatoire à chaque
+/// écriture — deux chiffrés du même titre ne sont jamais égaux). Un titre
+/// distant illisible n'est jamais « égal » : la version locale, si elle est
+/// poussée, répare la ligne.
+pub fn rows_equal_for_sync(
+    local: &RemoteReminderRow,
+    remote: &RemoteReminderRow,
+    key: &DataKey,
+) -> bool {
+    decrypt_remote_title(key, &remote.title).is_ok_and(|title| title == local.title)
         && local.done == remote.done
         && due_instants_equal(local.due_at.as_deref(), remote.due_at.as_deref())
         && local.list_id == remote.list_id
@@ -469,6 +575,24 @@ pub trait RemoteStore {
         &self,
         rows: &[RemoteReminderRow],
     ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Enregistrement de clés E2E de l'utilisateur, `None` s'il n'a pas
+    /// encore configuré le chiffrement (premier appareil).
+    fn fetch_key_record(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Option<KeyRecord>, DayaliError>> + Send;
+    /// Crée l'enregistrement de clés. Échoue si un enregistrement existe
+    /// déjà (configuré sur un autre appareil) : ne jamais écraser des
+    /// enveloppes existantes, ce serait rendre les données illisibles.
+    fn insert_key_record(
+        &self,
+        record: &KeyRecord,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Met à jour la seule enveloppe phrase de passe (après récupération ou
+    /// changement de phrase de passe). Erreur si aucune ligne n'a changé.
+    fn update_passphrase_wrap(
+        &self,
+        record: &KeyRecord,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
 }
 
 /// Résultat du pull : compteurs + lignes récupérées (pour que le push
@@ -479,6 +603,11 @@ pub struct PullOutcome {
     pub conflicts: usize,
     pub warnings: Vec<String>,
     pub fetched: Vec<RemoteReminderRow>,
+    /// Titres distants chiffrés illisibles avec la clé déverrouillée
+    /// (id → chiffré d'origine). Le push les réémet tels quels tant que
+    /// l'utilisateur n'a pas renommé le rappel : modifier un autre champ
+    /// ne doit pas détruire un chiffré qu'on ne sait pas relire.
+    pub undecryptable_titles: BTreeMap<String, String>,
 }
 
 /// Résultat du push.
@@ -491,16 +620,21 @@ pub struct PushOutcome {
 
 /// Échange complet : pull puis push, curseurs avancés sur le succès.
 /// La liaison mutée est rendue par l'appelant avec sa précondition.
+///
+/// La clé de chiffrement déverrouillée est **exigée** : il n'existe pas de
+/// chemin d'échange en clair. L'appelant (commande) refuse avant tout appel
+/// réseau si la clé est verrouillée.
 pub async fn sync_once<R: RemoteStore>(
     root: &Path,
     machine_id: &str,
     time_zone: Tz,
     binding: &mut SyncBinding,
     remote: &R,
+    key: &DataKey,
     at: DateTime<Utc>,
 ) -> Result<crate::models::sync::SyncReport, DayaliError> {
-    let pull = pull_reminders(root, machine_id, time_zone, binding, remote, at).await?;
-    let push = push_reminders(root, time_zone, binding, remote, &pull.fetched, at).await?;
+    let pull = pull_reminders(root, machine_id, time_zone, binding, remote, key, at).await?;
+    let push = push_reminders(root, time_zone, binding, remote, &pull, key, at).await?;
     let mut warnings = pull.warnings;
     warnings.extend(push.warnings);
     Ok(crate::models::sync::SyncReport {
@@ -512,6 +646,100 @@ pub async fn sync_once<R: RemoteStore>(
         warnings,
         synced_at: to_iso(at),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Clés de chiffrement : état, déverrouillage, configuration initiale
+// ---------------------------------------------------------------------------
+
+/// État du chiffrement pour l'UI : `unlocked` si la clé est en mémoire,
+/// sinon lecture de `user_keys` (`locked` si un enregistrement existe,
+/// `not-configured` au premier appareil).
+pub async fn encryption_state<R: RemoteStore>(
+    remote: &R,
+    unlocked: bool,
+) -> Result<&'static str, DayaliError> {
+    if unlocked {
+        return Ok("unlocked");
+    }
+    match remote.fetch_key_record().await? {
+        Some(_) => Ok("locked"),
+        None => Ok("not-configured"),
+    }
+}
+
+fn no_key_record() -> DayaliError {
+    DayaliError::new(
+        ErrorCode::Unauthorized,
+        "aucun enregistrement de clés pour ce compte : configurez le chiffrement d'abord",
+    )
+}
+
+/// Déverrouille la clé de données avec la phrase de passe. Erreur explicite
+/// si la phrase est fausse (`E_UNAUTHORIZED`, message dédié) — à ne pas
+/// confondre avec une erreur réseau (`E_NETWORK`).
+pub async fn unlock_with_passphrase<R: RemoteStore>(
+    remote: &R,
+    passphrase: &str,
+) -> Result<DataKey, DayaliError> {
+    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
+    dayali_crypto::unwrap_with_passphrase(&record, passphrase).map_err(crypto_error)
+}
+
+/// Déverrouille avec la phrase de secours (12 mots). Si `new_passphrase`
+/// est fournie, l'enveloppe phrase de passe est ré-enveloppée et mise à
+/// jour à distance (l'enveloppe de secours ne bouge pas).
+pub async fn unlock_with_recovery<R: RemoteStore>(
+    remote: &R,
+    phrase: &str,
+    new_passphrase: Option<&str>,
+) -> Result<DataKey, DayaliError> {
+    let entropy = dayali_crypto::recovery_entropy_from_phrase(phrase).map_err(crypto_error)?;
+    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
+    let key =
+        dayali_crypto::unwrap_with_recovery(&record, &entropy[..]).map_err(
+            |error| match error {
+                CryptoError::WrongSecret => DayaliError::new(
+                    ErrorCode::Unauthorized,
+                    "phrase de secours incorrecte pour ce compte",
+                ),
+                other => crypto_error(other),
+            },
+        )?;
+    if let Some(new_passphrase) = new_passphrase {
+        let updated = dayali_crypto::rewrap_with_passphrase(&record, &key, new_passphrase)
+            .map_err(crypto_error)?;
+        remote.update_passphrase_wrap(&updated).await?;
+    }
+    Ok(key)
+}
+
+/// Configuration initiale (premier appareil = bureau) : génère la clé de
+/// données et la phrase de secours, crée l'enregistrement `user_keys`.
+/// Refuse si un enregistrement existe déjà — écraser des enveloppes
+/// rendrait les données synchronisées illisibles. Rend la clé déverrouillée
+/// et la phrase de secours, à afficher une seule fois.
+pub async fn setup_encryption<R: RemoteStore>(
+    remote: &R,
+    passphrase: &str,
+) -> Result<(DataKey, String), DayaliError> {
+    if remote.fetch_key_record().await?.is_some() {
+        return Err(DayaliError::new(
+            ErrorCode::Conflict,
+            "des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours",
+        ));
+    }
+    let key = dayali_crypto::generate_data_key().map_err(crypto_error)?;
+    let recovery = dayali_crypto::generate_recovery_phrase().map_err(crypto_error)?;
+    let record = dayali_crypto::create_key_record(
+        &key,
+        passphrase,
+        &recovery.entropy[..],
+        &dayali_crypto::KdfParams::default(),
+    )
+    .map_err(crypto_error)?;
+    remote.insert_key_record(&record).await?;
+    Ok((key, recovery.phrase))
 }
 
 /// Erreur « vault non lié » : l'échange exige une liaison active.
@@ -553,6 +781,7 @@ pub async fn pull_reminders<R: RemoteStore>(
     time_zone: Tz,
     binding: &mut SyncBinding,
     remote: &R,
+    key: &DataKey,
     at: DateTime<Utc>,
 ) -> Result<PullOutcome, DayaliError> {
     if !binding.linked || binding.user_id.is_none() {
@@ -569,6 +798,7 @@ pub async fn pull_reminders<R: RemoteStore>(
         conflicts: 0,
         warnings: Vec::new(),
         fetched: fetched.clone(),
+        undecryptable_titles: BTreeMap::new(),
     };
     let mut max_remote_updated: Option<DateTime<Utc>> = parse_cursor(&binding.last_pull_at);
     let mut applied_local_updated: Option<DateTime<Utc>> = None;
@@ -663,7 +893,30 @@ pub async fn pull_reminders<R: RemoteStore>(
             continue;
         }
 
-        // Ligne vivante.
+        // Ligne vivante : déchiffrer le titre avant toute application. Le
+        // clair hérité est lu tel quel. Un titre illisible (mauvaise clé,
+        // corruption) n'écrase jamais un titre local lisible : si un fichier
+        // local existe, la ligne est ignorée avec avertissement ; sinon le
+        // rappel est créé avec le placeholder et le chiffré d'origine est
+        // préservé pour l'envoi (voir `push_reminders`).
+        let decrypted_title = decrypt_remote_title(key, &row.title);
+        if decrypted_title.is_err() {
+            outcome
+                .undecryptable_titles
+                .insert(row.id.clone(), row.title.clone());
+            if local.is_some() {
+                outcome.warnings.push(format!(
+                    "reminders/{}.json : titre distant illisible avec la clé déverrouillée, version locale conservée",
+                    row.id
+                ));
+                continue;
+            }
+            outcome.warnings.push(format!(
+                "reminders/{}.json : titre distant illisible avec la clé déverrouillée, placeholder affiché",
+                row.id
+            ));
+        }
+        let title = decrypted_title.unwrap_or_else(|_| UNREADABLE_TITLE.to_string());
         match &local {
             None => {
                 // Connu à distance, fichier absent : supprimé localement.
@@ -696,7 +949,7 @@ pub async fn pull_reminders<R: RemoteStore>(
                         }
                     }
                 };
-                match row_to_reminder(row, None, &list_id, machine_id, time_zone) {
+                match row_to_reminder(row, title, None, &list_id, machine_id, time_zone) {
                     Ok(incoming) => {
                         match svc_reminders::save(root, incoming, None, machine_id, at) {
                             Ok(_) => {
@@ -731,7 +984,7 @@ pub async fn pull_reminders<R: RemoteStore>(
                 // ou ligne déjà appliquée puis relue dans le recouvrement) :
                 // ne pas réécrire le fichier pour rien.
                 match reminder_to_row(local, &user_id, &vault_id, time_zone) {
-                    Ok(local_row) if rows_equal_for_sync(&local_row, row) => continue,
+                    Ok(local_row) if rows_equal_for_sync(&local_row, row, key) => continue,
                     Ok(_) => {}
                     Err(error) => {
                         outcome.warnings.push(format!(
@@ -764,7 +1017,7 @@ pub async fn pull_reminders<R: RemoteStore>(
                         }
                     }
                 };
-                match row_to_reminder(row, Some(local), &list_id, machine_id, time_zone) {
+                match row_to_reminder(row, title, Some(local), &list_id, machine_id, time_zone) {
                     Ok(incoming) => {
                         match svc_reminders::get_file_ref(root, &row.id) {
                             Ok(file_ref) => {
@@ -827,15 +1080,26 @@ pub async fn pull_reminders<R: RemoteStore>(
 /// suppressions locales (ids connus à distance, fichiers absents).
 ///
 /// Une ligne n'est pas poussée si la version distante récupérée au pull est
-/// identique sur les champs synchronisés (elle vient d'être tirée).
+/// identique sur les champs synchronisés (elle vient d'être tirée) — la
+/// comparaison des titres est sémantique (clair local vs distant déchiffré).
+/// Tout titre envoyé est chiffré, y compris celui d'une suppression douce
+/// `cancelled`/`abandoned` ; seule la ligne de suppression d'un fichier
+/// absent porte un titre vide (aucun contenu à protéger). Un rappel au
+/// titre placeholder dont le chiffré d'origine est connu
+/// (`undecryptable_titles`) réémet ce chiffré tel quel : modifier un autre
+/// champ ne détruit pas un titre qu'on ne sait pas relire ; le renommer
+/// (titre différent du placeholder) le remplace par un nouveau chiffré.
 pub async fn push_reminders<R: RemoteStore>(
     root: &Path,
     time_zone: Tz,
     binding: &mut SyncBinding,
     remote: &R,
-    fetched: &[RemoteReminderRow],
+    pull: &PullOutcome,
+    key: &DataKey,
     at: DateTime<Utc>,
 ) -> Result<PushOutcome, DayaliError> {
+    let fetched = &pull.fetched;
+    let undecryptable_titles = &pull.undecryptable_titles;
     let Some(user_id) = binding.user_id.clone() else {
         return Err(not_linked());
     };
@@ -866,6 +1130,7 @@ pub async fn push_reminders<R: RemoteStore>(
                 // garde son vrai statut).
                 if binding.known_remote_ids.contains(&reminder.id) && newer_than_cursor {
                     let mut row = reminder_to_row(reminder, &user_id, &vault_id, time_zone)?;
+                    encrypt_row_title(&mut row, key)?;
                     row.deleted_at = Some(to_iso(at));
                     rows.push(row);
                     outcome.pushed_deleted += 1;
@@ -876,14 +1141,20 @@ pub async fn push_reminders<R: RemoteStore>(
                 if !newer_than_cursor {
                     continue;
                 }
-                let row = reminder_to_row(reminder, &user_id, &vault_id, time_zone)?;
+                let mut row = reminder_to_row(reminder, &user_id, &vault_id, time_zone)?;
                 if let Some(remote_row) = fetched_by_id.get(reminder.id.as_str()) {
-                    if rows_equal_for_sync(&row, remote_row) {
+                    if rows_equal_for_sync(&row, remote_row, key) {
                         continue;
                     }
                 }
                 if updated > max_pushed_updated.unwrap_or(DateTime::<Utc>::MIN_UTC) {
                     max_pushed_updated = Some(updated);
+                }
+                match undecryptable_titles.get(&reminder.id) {
+                    Some(ciphertext) if reminder.title == UNREADABLE_TITLE => {
+                        row.title = ciphertext.clone();
+                    }
+                    _ => encrypt_row_title(&mut row, key)?,
                 }
                 rows.push(row);
                 outcome.pushed += 1;
@@ -1278,6 +1549,96 @@ impl RemoteStore for SupabaseRemote {
         }
         Ok(())
     }
+
+    async fn fetch_key_record(&self) -> Result<Option<KeyRecord>, DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .get(format!(
+                "{}/rest/v1/user_keys?select=*&user_id=eq.{}",
+                self.base_url, self.user_id
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture des clés de chiffrement"))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "lecture des clés de chiffrement",
+            ));
+        }
+        let rows: Vec<UserKeysRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture des clés de chiffrement"))?;
+        Ok(rows.first().map(UserKeysRow::to_record))
+    }
+
+    async fn insert_key_record(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let row = UserKeysRow::from_record(&self.user_id, record);
+        let response = self
+            .client
+            .post(format!("{}/rest/v1/user_keys", self.base_url))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .json(&row)
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "enregistrement des clés de chiffrement"))?;
+        if response.status() == reqwest::StatusCode::CONFLICT {
+            return Err(DayaliError::new(
+                ErrorCode::Conflict,
+                "des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours",
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "enregistrement des clés de chiffrement",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn update_passphrase_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .patch(format!(
+                "{}/rest/v1/user_keys?user_id=eq.{}",
+                self.base_url, self.user_id
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Prefer", "return=representation")
+            .json(&serde_json::json!({
+                "wrapped_key_passphrase": record.wrapped_key_passphrase,
+                "passphrase_salt": record.passphrase_salt,
+            }))
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "mise à jour des clés de chiffrement"))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "mise à jour des clés de chiffrement",
+            ));
+        }
+        let rows: Vec<UserKeysRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, "mise à jour des clés de chiffrement"))?;
+        if rows.is_empty() {
+            return Err(DayaliError::new(
+                ErrorCode::NotFound,
+                "mise à jour des clés impossible : enregistrement introuvable",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1313,12 +1674,14 @@ mod tests {
     /// les tests fixent `updated_at` explicitement sur les lignes injectées).
     struct MockRemote {
         rows: Mutex<BTreeMap<String, RemoteReminderRow>>,
+        key_record: Mutex<Option<KeyRecord>>,
     }
 
     impl MockRemote {
         fn new() -> Self {
             Self {
                 rows: Mutex::new(BTreeMap::new()),
+                key_record: Mutex::new(None),
             }
         }
 
@@ -1362,6 +1725,43 @@ mod tests {
             }
             Ok(())
         }
+
+        async fn fetch_key_record(&self) -> Result<Option<KeyRecord>, DayaliError> {
+            Ok(self.key_record.lock().unwrap().clone())
+        }
+
+        async fn insert_key_record(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+            let mut slot = self.key_record.lock().unwrap();
+            if slot.is_some() {
+                return Err(DayaliError::new(
+                    ErrorCode::Conflict,
+                    "des clés existent déjà pour ce compte",
+                ));
+            }
+            *slot = Some(record.clone());
+            Ok(())
+        }
+
+        async fn update_passphrase_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+            let mut slot = self.key_record.lock().unwrap();
+            match slot.as_mut() {
+                Some(existing) => {
+                    existing.wrapped_key_passphrase = record.wrapped_key_passphrase.clone();
+                    existing.passphrase_salt = record.passphrase_salt.clone();
+                    Ok(())
+                }
+                None => Err(DayaliError::new(
+                    ErrorCode::NotFound,
+                    "enregistrement introuvable",
+                )),
+            }
+        }
+    }
+
+    /// Clé de test fixe : les titres poussés sont chiffrés avec elle, les
+    /// lignes distantes injectées en clair restent lisibles (clair hérité).
+    fn test_key() -> DataKey {
+        DataKey::from_bytes([7u8; 32])
     }
 
     // -- Harnais vault réel -------------------------------------------------
@@ -1538,14 +1938,14 @@ mod tests {
         assert!(write_binding(&h.root, &binding, None, instant(T0)).is_err());
         let read = read_binding(&h.root).unwrap().unwrap();
         assert_eq!(read, binding);
-        assert!(status_of(Some(&read), true).linked);
-        assert!(status_of(Some(&read), true).session_present);
-        assert!(!status_of(Some(&read), false).session_present);
+        assert!(status_of(Some(&read), true, false).linked);
+        assert!(status_of(Some(&read), true, false).session_present);
+        assert!(!status_of(Some(&read), false, false).session_present);
         assert_eq!(
-            status_of(Some(&read), true).supabase_host.as_deref(),
+            status_of(Some(&read), true, false).supabase_host.as_deref(),
             Some("exemple.supabase.co")
         );
-        assert!(!status_of(None, false).linked);
+        assert!(!status_of(None, false, false).linked);
 
         // Mise à jour avec le bon hash, refus avec un hash périmé.
         let file_ref = vault_fs::file_ref(&h.root, SYNC_FILE).unwrap();
@@ -1599,6 +1999,7 @@ mod tests {
         existing.notes = Some("note locale à conserver".to_string());
         let reminder = row_to_reminder(
             &row,
+            "Distant".to_string(),
             Some(&existing),
             &h.default_list_id(),
             &h.machine_id,
@@ -1622,6 +2023,7 @@ mod tests {
         open_row.done = false;
         let reminder = row_to_reminder(
             &open_row,
+            "Ouvert".to_string(),
             None,
             &h.default_list_id(),
             &h.machine_id,
@@ -1637,12 +2039,12 @@ mod tests {
     fn rows_equal_for_sync_ignores_updated_at() {
         let left = remote_row(REMINDER_ID, "Même", T0);
         let mut right = remote_row(REMINDER_ID, "Même", T1);
-        assert!(rows_equal_for_sync(&left, &right));
+        assert!(rows_equal_for_sync(&left, &right, &test_key()));
         right.title = "Différent".to_string();
-        assert!(!rows_equal_for_sync(&left, &right));
+        assert!(!rows_equal_for_sync(&left, &right, &test_key()));
         right.title = "Même".to_string();
         right.done = true;
-        assert!(!rows_equal_for_sync(&left, &right));
+        assert!(!rows_equal_for_sync(&left, &right, &test_key()));
     }
 
     // -- Push / pull ----------------------------------------------------------
@@ -1659,6 +2061,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
@@ -1666,7 +2069,12 @@ mod tests {
         assert_eq!(report.pushed, 2);
         assert_eq!(report.pulled, 0);
         assert_eq!(h.remote.len(), 2);
-        assert_eq!(h.remote.get(REMINDER_ID).unwrap().title, "Premier");
+        let stored_title = h.remote.get(REMINDER_ID).unwrap().title;
+        assert!(dayali_crypto::is_encrypted(&stored_title));
+        assert_eq!(
+            decrypt_remote_title(&test_key(), &stored_title).unwrap(),
+            "Premier"
+        );
         assert_eq!(binding.last_push_at.as_deref(), Some(T0));
         assert_eq!(binding.known_remote_ids.len(), 2);
 
@@ -1678,6 +2086,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1700,6 +2109,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1727,6 +2137,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1750,6 +2161,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1777,6 +2189,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1799,6 +2212,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
@@ -1816,6 +2230,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1838,6 +2253,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
@@ -1852,6 +2268,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1873,6 +2290,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
@@ -1900,6 +2318,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1926,6 +2345,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
@@ -1947,6 +2367,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -1980,6 +2401,7 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T2),
         )
         .await
@@ -2001,10 +2423,312 @@ mod tests {
             chrono_tz::UTC,
             &mut binding,
             &h.remote,
+            &test_key(),
             instant(T1),
         )
         .await
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unauthorized);
+    }
+    // -- Chiffrement E2E ------------------------------------------------------
+
+    #[tokio::test]
+    async fn push_never_sends_plaintext_titles() {
+        let h = Harness::new();
+        let reminder = h.create_reminder(REMINDER_ID, "Titre secret", instant(T0));
+        h.create_reminder(OTHER_ID, "Autre secret", instant(T0));
+        let mut binding = h.binding();
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T1),
+        )
+        .await
+        .unwrap();
+        for id in [REMINDER_ID, OTHER_ID] {
+            let title = h.remote.get(id).unwrap().title;
+            assert!(
+                dayali_crypto::is_encrypted(&title),
+                "titre en clair : {title}"
+            );
+            assert!(!title.contains("secret"));
+        }
+        // Annulation locale : la ligne de suppression douce est chiffrée aussi.
+        let file_ref = svc_reminders::get_file_ref(&h.root, REMINDER_ID).unwrap();
+        let mut cancelled = reminder;
+        cancelled.status = ReminderStatus::Cancelled;
+        svc_reminders::save(
+            &h.root,
+            cancelled,
+            Some(&file_ref.hash),
+            &h.machine_id,
+            instant(T2),
+        )
+        .unwrap();
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        let row = h.remote.get(REMINDER_ID).unwrap();
+        assert!(row.deleted_at.is_some());
+        assert!(dayali_crypto::is_encrypted(&row.title));
+        assert_eq!(
+            decrypt_remote_title(&test_key(), &row.title).unwrap(),
+            "Titre secret"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_plaintext_is_read_then_reencrypted_on_modified_push() {
+        let h = Harness::new();
+        // Ligne héritée écrite en clair par l'ancien bureau.
+        h.remote
+            .put(remote_row(REMINDER_ID, "Ancien titre clair", T1));
+        let mut binding = h.binding();
+        let report = sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.pulled, 1);
+        assert_eq!(
+            svc_reminders::read_reminder(&h.root, REMINDER_ID)
+                .unwrap()
+                .title,
+            "Ancien titre clair"
+        );
+        // Sans modification locale, la ligne distante reste en clair
+        // (migration douce : re-chiffrement au prochain envoi modifié).
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            h.remote.get(REMINDER_ID).unwrap().title,
+            "Ancien titre clair"
+        );
+        // Modification locale puis envoi : le titre part chiffré.
+        let file_ref = svc_reminders::get_file_ref(&h.root, REMINDER_ID).unwrap();
+        let mut local = svc_reminders::read_reminder(&h.root, REMINDER_ID).unwrap();
+        local.status = ReminderStatus::Done;
+        svc_reminders::save(
+            &h.root,
+            local,
+            Some(&file_ref.hash),
+            &h.machine_id,
+            instant("2026-10-27T11:00:00.000Z"),
+        )
+        .unwrap();
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant("2026-10-27T11:00:00.000Z"),
+        )
+        .await
+        .unwrap();
+        let stored = h.remote.get(REMINDER_ID).unwrap().title;
+        assert!(dayali_crypto::is_encrypted(&stored));
+        assert_eq!(
+            decrypt_remote_title(&test_key(), &stored).unwrap(),
+            "Ancien titre clair"
+        );
+    }
+
+    #[tokio::test]
+    async fn undecryptable_title_placeholder_and_ciphertext_preserved() {
+        let h = Harness::new();
+        let other_key = DataKey::from_bytes([9u8; 32]);
+        let ciphertext =
+            dayali_crypto::encrypt_text(&other_key, "Titre d'une autre clé", aad::REMINDER_TITLE)
+                .unwrap();
+        h.remote.put(remote_row(REMINDER_ID, &ciphertext, T1));
+        let mut binding = h.binding();
+        let report = sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.pulled, 1);
+        assert!(!report.warnings.is_empty());
+        assert_eq!(
+            svc_reminders::read_reminder(&h.root, REMINDER_ID)
+                .unwrap()
+                .title,
+            UNREADABLE_TITLE
+        );
+        // Modifier un autre champ (échéance) ne détruit pas le chiffré.
+        let file_ref = svc_reminders::get_file_ref(&h.root, REMINDER_ID).unwrap();
+        let mut local = svc_reminders::read_reminder(&h.root, REMINDER_ID).unwrap();
+        local.due_date = Some("2026-11-01".to_string());
+        svc_reminders::save(
+            &h.root,
+            local,
+            Some(&file_ref.hash),
+            &h.machine_id,
+            instant("2026-10-27T11:00:00.000Z"),
+        )
+        .unwrap();
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant("2026-10-27T11:00:00.000Z"),
+        )
+        .await
+        .unwrap();
+        let row = h.remote.get(REMINDER_ID).unwrap();
+        assert_eq!(row.title, ciphertext);
+        assert!(row.due_at.is_some());
+        // Renommer remplace le chiffré par un nouveau, lisible avec notre clé.
+        let file_ref = svc_reminders::get_file_ref(&h.root, REMINDER_ID).unwrap();
+        let mut local = svc_reminders::read_reminder(&h.root, REMINDER_ID).unwrap();
+        local.title = "Titre renommé".to_string();
+        svc_reminders::save(
+            &h.root,
+            local,
+            Some(&file_ref.hash),
+            &h.machine_id,
+            instant("2026-10-27T12:00:00.000Z"),
+        )
+        .unwrap();
+        sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant("2026-10-27T12:00:00.000Z"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            decrypt_remote_title(&test_key(), &h.remote.get(REMINDER_ID).unwrap().title).unwrap(),
+            "Titre renommé"
+        );
+    }
+
+    #[tokio::test]
+    async fn undecryptable_title_does_not_overwrite_local() {
+        let h = Harness::new();
+        h.create_reminder(REMINDER_ID, "Titre local lisible", instant(T0));
+        let other_key = DataKey::from_bytes([9u8; 32]);
+        let ciphertext =
+            dayali_crypto::encrypt_text(&other_key, "Illisible", aad::REMINDER_TITLE).unwrap();
+        h.remote.put(remote_row(REMINDER_ID, &ciphertext, T1));
+        let mut binding = h.binding();
+        let report = sync_once(
+            &h.root,
+            &h.machine_id,
+            chrono_tz::UTC,
+            &mut binding,
+            &h.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.pulled, 0);
+        assert!(!report.warnings.is_empty());
+        assert_eq!(
+            svc_reminders::read_reminder(&h.root, REMINDER_ID)
+                .unwrap()
+                .title,
+            "Titre local lisible"
+        );
+    }
+
+    #[tokio::test]
+    async fn key_setup_unlock_and_recovery_flow() {
+        let remote = MockRemote::new();
+        assert_eq!(
+            encryption_state(&remote, false).await.unwrap(),
+            "not-configured"
+        );
+        // Déverrouiller avant configuration : erreur explicite, pas réseau.
+        let error = unlock_with_passphrase(&remote, "phrase").await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unauthorized);
+
+        let (key, phrase) = setup_encryption(&remote, "phrase de passe éè")
+            .await
+            .unwrap();
+        assert_eq!(phrase.split_whitespace().count(), 12);
+        assert_eq!(encryption_state(&remote, false).await.unwrap(), "locked");
+        assert_eq!(encryption_state(&remote, true).await.unwrap(), "unlocked");
+        // Deuxième configuration refusée : ne jamais écraser les enveloppes.
+        let error = setup_encryption(&remote, "autre").await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict);
+
+        let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
+        let error = unlock_with_passphrase(&remote, "mauvaise phrase")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unauthorized);
+        assert!(error.message.contains("incorrecte"));
+        let unlocked = unlock_with_passphrase(&remote, "phrase de passe éè")
+            .await
+            .unwrap();
+        assert_eq!(
+            dayali_crypto::decrypt_text(&unlocked, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+
+        // Récupération par phrase de secours + nouvelle phrase de passe.
+        let error = unlock_with_recovery(&remote, "pas les bons mots", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+        let recovered = unlock_with_recovery(&remote, &phrase, Some("nouvelle phrase"))
+            .await
+            .unwrap();
+        assert_eq!(
+            dayali_crypto::decrypt_text(&recovered, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+        assert!(unlock_with_passphrase(&remote, "phrase de passe éè")
+            .await
+            .is_err());
+        assert!(unlock_with_passphrase(&remote, "nouvelle phrase")
+            .await
+            .is_ok());
+        // L'enveloppe de secours survit au changement de phrase de passe.
+        assert!(unlock_with_recovery(&remote, &phrase, None).await.is_ok());
     }
 }

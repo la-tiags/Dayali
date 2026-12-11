@@ -13,6 +13,8 @@ import type {
   MachineLocal,
   Reminder,
   ReminderList,
+  SyncEncryptionSetup,
+  SyncEncryptionStatus,
   SyncReport,
   SyncStatus,
   VaultInfo,
@@ -157,6 +159,21 @@ export const tauriIpc: IpcApi = {
   syncUnlink: () => invoke<SyncStatus>("sync_unlink"),
 
   syncNow: () => invoke<SyncReport>("sync_now"),
+
+  syncEncryptionStatus: () => invoke<SyncEncryptionStatus>("sync_encryption_status"),
+
+  syncSetupEncryption: (passphrase: string) =>
+    invoke<SyncEncryptionSetup>("sync_setup_encryption", { passphrase }),
+
+  syncUnlock: (passphrase: string) => invoke<SyncEncryptionStatus>("sync_unlock", { passphrase }),
+
+  syncUnlockRecovery: (phrase: string, newPassphrase?: string) =>
+    invoke<SyncEncryptionStatus>("sync_unlock_recovery", {
+      phrase,
+      newPassphrase: newPassphrase ?? null,
+    }),
+
+  syncLock: () => invoke<SyncStatus>("sync_lock"),
 
   homePhotoUnsplash: (input) => invoke<HomePhoto | null>("home_photo_unsplash", { input }),
 

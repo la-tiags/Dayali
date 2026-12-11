@@ -835,6 +835,8 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
         linked: true,
         supabaseHost,
         sessionPresent: true,
+        // La coquille web ne monte l'UI qu'après déverrouillage E2E.
+        encryptionUnlocked: true,
         userId,
         lastSyncedAt,
         knownRemoteCount: knownRows.size,
@@ -845,6 +847,21 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
     },
     async syncUnlink(): Promise<never> {
       throw unsupported("Pour couper l'accès web, déconnectez-vous depuis la coquille.");
+    },
+    async syncEncryptionStatus(): Promise<{ state: "unlocked" }> {
+      return { state: "unlocked" };
+    },
+    async syncSetupEncryption(): Promise<never> {
+      throw unsupported("Le chiffrement se configure à l'inscription ou au bureau.");
+    },
+    async syncUnlock(): Promise<never> {
+      throw unsupported("Le déverrouillage web se fait dans la coquille, avant l'interface.");
+    },
+    async syncUnlockRecovery(): Promise<never> {
+      throw unsupported("La récupération web se fait dans la coquille, avant l'interface.");
+    },
+    async syncLock(): Promise<never> {
+      throw unsupported("Pour verrouiller sur le web, utilisez le bouton de la coquille.");
     },
     async syncNow(): Promise<SyncReport> {
       const rows = await fetchRows();

@@ -21,6 +21,8 @@ import type {
   RemindersFilter,
   Sha256,
   SyncBinding,
+  SyncEncryptionSetup,
+  SyncEncryptionStatus,
   SyncReport,
   SyncStatus,
   VaultInfo,
@@ -83,6 +85,11 @@ export interface MockIpcOptions {
    * trousseau est absente, il faut se reconnecter).
    */
   readonly syncBinding?: SyncBinding;
+  /**
+   * Chiffrement déjà configuré sur un autre appareil (phrase de passe et
+   * phrase de secours connues du mock, verrouillé au départ).
+   */
+  readonly syncEncryption?: { readonly passphrase: string; readonly recoveryPhrase: string };
 }
 
 export interface MockModuleData {
@@ -312,6 +319,14 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   // n'a rien à pousser ni à tirer, il valide le contrat (lié + session).
   let syncBinding: SyncBinding | null = options.syncBinding ? clone(options.syncBinding) : null;
   let syncSessionPresent = false;
+  // Chiffrement E2E simulé, miroir du contrat Rust : configuré ou non,
+  // déverrouillé en mémoire seule, jamais d'échange verrouillé.
+  let syncEncryption: { passphrase: string; recoveryPhrase: string } | null = options.syncEncryption
+    ? { ...options.syncEncryption }
+    : null;
+  let syncEncryptionUnlocked = false;
+  const MOCK_RECOVERY_PHRASE =
+    "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire";
   const MOCK_SYNC_USER_ID = "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b";
   const MOCK_SYNC_VAULT_ID = "0199a1b2-7ff0-7a01-8a01-000000000042";
 
@@ -322,6 +337,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         supabaseHost: null,
         userId: null,
         sessionPresent: false,
+        encryptionUnlocked: false,
         lastSyncedAt: null,
         knownRemoteCount: 0,
       };
@@ -331,6 +347,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       supabaseHost: syncBinding.supabaseUrl?.replace(/^https:\/\//, "").replace(/\/$/, "") ?? null,
       userId: syncBinding.userId,
       sessionPresent: syncSessionPresent,
+      encryptionUnlocked: syncEncryptionUnlocked,
       lastSyncedAt:
         [syncBinding.lastPullAt, syncBinding.lastPushAt]
           .filter((value): value is string => value !== null)
@@ -962,6 +979,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       // Pas de réseau dans le mock : la session est « créée » en mémoire
       // (trousseau simulé), comme Rust l'enregistre dans le trousseau.
       syncSessionPresent = true;
+      syncEncryptionUnlocked = false;
       syncBinding = {
         schemaVersion: 1,
         linked: true,
@@ -979,6 +997,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
 
     async syncUnlink(): Promise<SyncStatus> {
       requireVault();
+      syncEncryptionUnlocked = false;
       if (!syncBinding?.linked) return syncStatusOf();
       syncSessionPresent = false;
       syncBinding = {
@@ -1006,6 +1025,12 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
           "Session absente sur cette machine : reconnectez-vous dans Réglages → Synchronisation.",
         );
       }
+      if (!syncEncryptionUnlocked) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Chiffrement verrouillé : déverrouillez avec votre phrase de passe dans Réglages → Synchronisation avant de synchroniser (aucun envoi en clair).",
+        );
+      }
       // Sans réseau, rien à pousser ni à tirer : l'échange réussit à vide
       // et fait avancer les curseurs, comme un échange réel sans changement.
       const syncedAt = now().toISOString();
@@ -1019,6 +1044,84 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         warnings: [],
         syncedAt,
       };
+    },
+
+    async syncEncryptionStatus(): Promise<SyncEncryptionStatus> {
+      requireVault();
+      if (!syncBinding?.linked || !syncSessionPresent) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Vault non lié : liez-le dans Réglages → Synchronisation avant de synchroniser.",
+        );
+      }
+      if (syncEncryptionUnlocked) return { state: "unlocked" };
+      return { state: syncEncryption ? "locked" : "not-configured" };
+    },
+
+    async syncSetupEncryption(passphrase: string): Promise<SyncEncryptionSetup> {
+      requireVault();
+      if (passphrase.length < 10) {
+        throw new IpcError(
+          "E_SCHEMA_INVALID",
+          "Phrase de passe trop courte : 10 caractères minimum.",
+        );
+      }
+      if (syncEncryption) {
+        throw new IpcError(
+          "E_CONFLICT",
+          "Des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours.",
+        );
+      }
+      syncEncryption = { passphrase, recoveryPhrase: MOCK_RECOVERY_PHRASE };
+      syncEncryptionUnlocked = true;
+      return { recoveryPhrase: MOCK_RECOVERY_PHRASE };
+    },
+
+    async syncUnlock(passphrase: string): Promise<SyncEncryptionStatus> {
+      requireVault();
+      if (!syncEncryption) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Aucun enregistrement de clés pour ce compte : configurez le chiffrement d'abord.",
+        );
+      }
+      if (passphrase !== syncEncryption.passphrase) {
+        throw new IpcError("E_UNAUTHORIZED", "Phrase de passe ou phrase de secours incorrecte.");
+      }
+      syncEncryptionUnlocked = true;
+      return { state: "unlocked" };
+    },
+
+    async syncUnlockRecovery(
+      phrase: string,
+      newPassphrase?: string,
+    ): Promise<SyncEncryptionStatus> {
+      requireVault();
+      if (newPassphrase !== undefined && newPassphrase.length < 10) {
+        throw new IpcError(
+          "E_SCHEMA_INVALID",
+          "Phrase de passe trop courte : 10 caractères minimum.",
+        );
+      }
+      if (!syncEncryption) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Aucun enregistrement de clés pour ce compte : configurez le chiffrement d'abord.",
+        );
+      }
+      const normalized = phrase.trim().toLowerCase().replace(/\s+/g, " ");
+      if (normalized !== syncEncryption.recoveryPhrase) {
+        throw new IpcError("E_UNAUTHORIZED", "Phrase de secours incorrecte pour ce compte.");
+      }
+      if (newPassphrase !== undefined) syncEncryption.passphrase = newPassphrase;
+      syncEncryptionUnlocked = true;
+      return { state: "unlocked" };
+    },
+
+    async syncLock(): Promise<SyncStatus> {
+      requireVault();
+      syncEncryptionUnlocked = false;
+      return syncStatusOf();
     },
 
     async homePhotoUnsplash(): Promise<HomePhoto | null> {

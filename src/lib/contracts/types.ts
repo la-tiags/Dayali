@@ -382,8 +382,25 @@ export interface SyncStatus {
   readonly userId: string | null;
   /** `false` sur une autre machine même si le vault est lié : reconnexion nécessaire. */
   readonly sessionPresent: boolean;
+  /**
+   * Clé E2E déverrouillée en mémoire sur cette machine. `false` = la
+   * synchronisation du contenu refuse (jamais d'envoi en clair).
+   */
+  readonly encryptionUnlocked: boolean;
   readonly lastSyncedAt: IsoDateTime | null;
   readonly knownRemoteCount: number;
+}
+
+/** État du chiffrement E2E du compte (voir `docs/DAYALI-COMPAGNON.md` §12). */
+export type SyncEncryptionState = "not-configured" | "locked" | "unlocked";
+
+export interface SyncEncryptionStatus {
+  readonly state: SyncEncryptionState;
+}
+
+/** Résultat de la configuration initiale : phrase de secours, affichée une fois. */
+export interface SyncEncryptionSetup {
+  readonly recoveryPhrase: string;
 }
 
 /** Paramètres de `syncLink` : URL + clé anon du projet, identifiants du compte. */
