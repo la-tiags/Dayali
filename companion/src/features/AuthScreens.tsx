@@ -8,11 +8,11 @@ interface AuthScreensProps {
 
 /**
  * Inscription et connexion email + mot de passe (magic link et Google hors
- * périmètre de cette tranche). La configuration du chiffrement (phrase de
- * passe + phrase de secours) est l'étape suivante, dès qu'une session existe
- * — ce qui couvre aussi le cas où la confirmation d'email est activée dans
- * le dashboard : pas de session à l'inscription, clés créées à la première
- * connexion.
+ * périmètre de cette tranche). Le mot de passe du compte ne déchiffre rien :
+ * dès qu'une session existe, la coquille résout l'appareil — création
+ * automatique des clés au premier appareil, entrée directe si la clé est
+ * déjà ici, appairage sinon. Cela couvre aussi la confirmation d'email :
+ * pas de session à l'inscription, clés créées à la première connexion.
  */
 export function AuthScreens({ supabase }: AuthScreensProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -46,7 +46,7 @@ export function AuthScreens({ supabase }: AuthScreensProps) {
           // reçu par email n'est pas cliqué.
           setInfo(
             "Compte créé. Cliquez sur le lien de confirmation reçu par email, " +
-              "puis connectez-vous : la configuration du chiffrement se fera à ce moment-là.",
+              "puis connectez-vous : votre clé de chiffrement sera créée sur cet appareil.",
           );
           setMode("signin");
         }
@@ -104,8 +104,8 @@ export function AuthScreens({ supabase }: AuthScreensProps) {
           />
           {mode === "signup" && (
             <span className="field-hint">
-              Il sert à vous connecter. La phrase de passe de chiffrement, distincte, vient à
-              l'étape suivante.
+              Il sert à vous connecter, pas à déchiffrer : votre clé de chiffrement sera créée
+              automatiquement sur cet appareil, sans phrase de passe.
             </span>
           )}
         </label>

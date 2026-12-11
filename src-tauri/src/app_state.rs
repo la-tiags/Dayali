@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard, RwLock};
 
 use dayali_crypto::DataKey;
 
+use crate::services::sync::pairing_crypto::PairingKeyPair;
+
 use crate::error::DayaliError;
 use crate::models::common::{AppPaths, VaultInfo};
 use crate::models::machine::MachineProfile;
@@ -47,29 +49,39 @@ pub enum LocalSlot {
     Broken(DayaliError),
 }
 
-/// Clé de chiffrement E2E déverrouillée, liée au vault et au compte pour
-/// lesquels elle a été déverrouillée.
+/// Clé de chiffrement E2E en mémoire, liée au vault et au compte pour
+/// lesquels elle a été obtenue.
 ///
-/// Par défaut **mémoire seule, jamais persistée** : phrase de passe à
-/// chaque lancement. Seule exception, l'opt-in explicite « Rester
-/// déverrouillé sur cet appareil » (décoché par défaut) copie la clé dans
-/// le trousseau du système, entrée séparée liée au couple vault + compte,
-/// pour un déverrouillage automatique au lancement. Compromis assumé et
-/// documenté : appareil déverrouillé compromis = données synchronisées
-/// lisibles ; le serveur reste aveugle et le E2E intact. Verrouillage,
-/// déliaison, reconnexion à un autre compte, changement/fermeture de
-/// vault suppriment l'entrée trousseau. Voir
-/// docs/DAYALI-COMPAGNON.md §12.11.
+/// Nouveau modèle de clés (2026-12-11) : plus de phrase de passe, la clé
+/// vit sur chaque appareil (trousseau système, entrée séparée liée au
+/// couple vault + compte) dès la création, l'appairage, la récupération
+/// ou la transition. Compromis assumé : appareil déverrouillé compromis =
+/// données synchronisées lisibles ; le serveur reste aveugle et le E2E
+/// intact. Verrouiller (confidentialité) n'efface que cette copie mémoire
+/// — le prochain statut la restaure depuis le trousseau sans secret ;
+/// retirer l'appareil, délier, reconnexion à un autre compte,
+/// changement/fermeture de vault suppriment aussi l'entrée trousseau.
 pub struct UnlockedEncryption {
     pub vault_id: String,
     pub user_id: String,
     pub key: DataKey,
-    /// Empreinte de l'enregistrement `user_keys` au déverrouillage :
-    /// détecte une phrase changée ailleurs / des clés recréées avant
-    /// tout échange avec une clé périmée.
+    /// Empreinte de l'enregistrement `user_keys` connu : détecte des clés
+    /// recréées / un secours régénéré ailleurs avant tout échange avec une
+    /// clé périmée.
     pub key_record_fingerprint: Option<String>,
-    /// `true` si l'opt-in appareil est actif pour ce couple vault + compte.
-    pub remembered_on_device: bool,
+}
+
+/// Session d'appairage en attente sur ce nouvel appareil : le secret
+/// éphémère ne vit qu'en mémoire, jamais persisté. Il est consommé par
+/// l'interrogation qui reçoit l'approbation, et effacé au changement de
+/// vault, à la déliaison et au retrait de l'appareil.
+pub struct PendingPairing {
+    pub vault_id: String,
+    pub user_id: String,
+    pub session_id: String,
+    pub public_key: String,
+    pub secret: PairingKeyPair,
+    pub expires_at: String,
 }
 
 pub struct AppState {
@@ -82,6 +94,7 @@ pub struct AppState {
     vault: RwLock<Option<OpenVault>>,
     writes: Mutex<()>,
     encryption: Mutex<Option<UnlockedEncryption>>,
+    pairing: Mutex<Option<PendingPairing>>,
 }
 
 impl AppState {
@@ -101,6 +114,7 @@ impl AppState {
             vault: RwLock::new(None),
             writes: Mutex::new(()),
             encryption: Mutex::new(None),
+            pairing: Mutex::new(None),
         }
     }
 
@@ -150,9 +164,11 @@ impl AppState {
     }
 
     pub fn replace_vault(&self, vault: Option<OpenVault>) -> Result<(), DayaliError> {
-        // Changer ou fermer le vault verrouille le chiffrement : la clé
-        // déverrouillée appartenait au vault précédent.
+        // Changer ou fermer le vault verrouille le chiffrement : la clé en
+        // mémoire et l'appairage en attente appartenaient au vault précédent
+        // (l'entrée trousseau du vault quitté est supprimée par la commande).
         self.clear_encryption_key()?;
+        self.clear_pending_pairing()?;
         let mut guard = self
             .vault
             .write()
@@ -161,14 +177,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Enregistre la clé déverrouillée pour ce vault et ce compte.
+    /// Enregistre la clé en mémoire pour ce vault et ce compte.
     pub fn set_encryption_key(
         &self,
         vault_id: String,
         user_id: String,
         key: DataKey,
         key_record_fingerprint: Option<String>,
-        remembered_on_device: bool,
     ) -> Result<(), DayaliError> {
         let mut guard = self
             .encryption
@@ -179,7 +194,6 @@ impl AppState {
             user_id,
             key,
             key_record_fingerprint,
-            remembered_on_device,
         });
         Ok(())
     }
@@ -197,29 +211,29 @@ impl AppState {
             .map(|unlocked| (unlocked.vault_id.clone(), unlocked.user_id.clone())))
     }
 
-    /// Empreinte + opt-in de la clé déverrouillée pour ce vault et ce
-    /// compte, `None` si verrouillée ou déverrouillée pour un autre couple.
-    pub fn encryption_remembered_state(
+    /// Empreinte des enveloppes de la clé en mémoire pour ce vault et ce
+    /// compte, `None` si absente ou pour un autre couple. Le `Option`
+    /// intérieur est l'empreinte connue (`None` = inconnue, à revalider).
+    pub fn encryption_fingerprint(
         &self,
         vault_id: &str,
         user_id: &str,
-    ) -> Result<Option<(Option<String>, bool)>, DayaliError> {
+    ) -> Result<Option<Option<String>>, DayaliError> {
         let guard = self
             .encryption
             .lock()
             .map_err(|_| DayaliError::internal("état du chiffrement empoisonné"))?;
         Ok(match guard.as_ref() {
             Some(unlocked) if unlocked.vault_id == vault_id && unlocked.user_id == user_id => {
-                Some((
-                    unlocked.key_record_fingerprint.clone(),
-                    unlocked.remembered_on_device,
-                ))
+                Some(unlocked.key_record_fingerprint.clone())
             }
             _ => None,
         })
     }
 
-    /// Verrouille le chiffrement : la clé est effacée de la mémoire.
+    /// Efface la clé de la mémoire (verrouillage de confidentialité,
+    /// retrait, déliaison, changement de vault/compte). Le trousseau est
+    /// géré par l'appelant selon le cas.
     pub fn clear_encryption_key(&self) -> Result<(), DayaliError> {
         let mut guard = self
             .encryption
@@ -229,7 +243,45 @@ impl AppState {
         Ok(())
     }
 
-    /// Clé déverrouillée pour ce vault et ce compte, `None` si verrouillée
+    /// Enregistre la session d'appairage en attente (remplace l'éventuelle
+    /// précédente, dont le secret est effacé).
+    pub fn set_pending_pairing(&self, pairing: PendingPairing) -> Result<(), DayaliError> {
+        let mut guard = self
+            .pairing
+            .lock()
+            .map_err(|_| DayaliError::internal("état de l'appairage empoisonné"))?;
+        *guard = Some(pairing);
+        Ok(())
+    }
+
+    /// Retire la session d'appairage en attente pour l'interroger sans
+    /// tenir le verrou pendant l'appel réseau. L'appelant la remet en place
+    /// si elle est toujours en attente.
+    pub fn take_pending_pairing(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<PendingPairing>, DayaliError> {
+        let mut guard = self
+            .pairing
+            .lock()
+            .map_err(|_| DayaliError::internal("état de l'appairage empoisonné"))?;
+        match guard.as_ref() {
+            Some(pairing) if pairing.session_id == session_id => Ok(guard.take()),
+            _ => Ok(None),
+        }
+    }
+
+    /// Efface la session d'appairage en attente et son secret éphémère.
+    pub fn clear_pending_pairing(&self) -> Result<(), DayaliError> {
+        let mut guard = self
+            .pairing
+            .lock()
+            .map_err(|_| DayaliError::internal("état de l'appairage empoisonné"))?;
+        *guard = None;
+        Ok(())
+    }
+
+    /// Clé en mémoire pour ce vault et ce compte, `None` si verrouillée
     /// ou déverrouillée pour un autre vault/compte.
     pub fn encryption_key(
         &self,

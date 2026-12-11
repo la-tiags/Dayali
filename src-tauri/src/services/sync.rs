@@ -25,9 +25,13 @@
 //! re-chiffrés au prochain envoi modifié. `sync_once` exige la clé
 //! déverrouillée : sans elle, aucun échange n'a lieu — jamais d'envoi en
 //! clair par accident (c'est le cœur du gel, docs/DAYALI-COMPAGNON.md §12.5).
-//! Par défaut la clé déverrouillée vit en mémoire seule ; l'opt-in
-//! « Rester déverrouillé sur cet appareil » (§12.11) la copie dans le
-//! trousseau système, entrée séparée liée au couple vault + compte.
+//! Nouveau modèle de clés (2026-12-11) : plus de phrase de passe. La clé
+//! de données est créée sur le premier appareil et stockée uniquement sur
+//! chaque appareil (trousseau système, entrée séparée liée au couple
+//! vault + compte) ; un nouvel appareil est appairé (code court / QR,
+//! relais `pairing_sessions`) depuis un appareil déverrouillé ; la phrase
+//! de secours est la seule enveloppe serveur (enregistrement v2). Les
+//! anciens enregistrements v1 passent par une transition explicite.
 //! Restent en clair côté serveur, par conception : identifiants, échéance,
 //! fait/non fait, liste, tri, horodatages de synchro (§12.3).
 
@@ -117,7 +121,7 @@ pub fn status_of(
     binding: Option<&SyncBinding>,
     session_present: bool,
     encryption_unlocked: bool,
-    encryption_remembered: bool,
+    encryption_on_device: bool,
 ) -> crate::models::sync::SyncStatus {
     match binding {
         Some(binding) if binding.linked => crate::models::sync::SyncStatus {
@@ -129,7 +133,7 @@ pub fn status_of(
             user_id: binding.user_id.clone(),
             session_present,
             encryption_unlocked,
-            encryption_remembered,
+            encryption_on_device,
             last_synced_at: [binding.last_pull_at.clone(), binding.last_push_at.clone()]
                 .into_iter()
                 .flatten()
@@ -142,7 +146,7 @@ pub fn status_of(
             user_id: None,
             session_present: false,
             encryption_unlocked: false,
-            encryption_remembered: false,
+            encryption_on_device: false,
             last_synced_at: None,
             known_remote_count: 0,
         },
@@ -266,15 +270,17 @@ pub struct RemoteAgendaEventRow {
     pub deleted_at: Option<String>,
 }
 
-/// Ligne `user_keys` telle qu'échangée avec PostgREST (snake_case, migration
-/// 0002). Ne contient que des enveloppes : inutilisable sans phrase de passe
-/// ni phrase de secours.
+/// Ligne `user_keys` telle qu'échangée avec PostgREST (snake_case,
+/// migrations 0002/0003). Ne contient que des enveloppes : en v2, seule
+/// l'enveloppe de secours subsiste (`wrapped_key_passphrase` et
+/// `passphrase_salt` sont `null`) ; en v1 legacy, l'enveloppe phrase de
+/// passe est encore là, en attente de transition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserKeysRow {
     pub user_id: String,
     pub version: u32,
-    pub wrapped_key_passphrase: String,
-    pub passphrase_salt: String,
+    pub wrapped_key_passphrase: Option<String>,
+    pub passphrase_salt: Option<String>,
     pub wrapped_key_recovery: String,
     pub recovery_salt: String,
     pub kdf_params: dayali_crypto::KdfParams,
@@ -413,7 +419,7 @@ pub fn crypto_error(error: CryptoError) -> DayaliError {
     match error {
         CryptoError::WrongSecret => DayaliError::new(
             ErrorCode::Unauthorized,
-            "phrase de passe ou phrase de secours incorrecte",
+            "secret incorrect : vérifiez la phrase saisie",
         ),
         CryptoError::Random => {
             DayaliError::internal("générateur aléatoire du système indisponible")
@@ -593,11 +599,57 @@ pub trait RemoteStore {
         &self,
         record: &KeyRecord,
     ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
-    /// Met à jour la seule enveloppe phrase de passe (après récupération ou
-    /// changement de phrase de passe). Erreur si aucune ligne n'a changé.
-    fn update_passphrase_wrap(
+    /// Met à jour la seule enveloppe de secours (régénération de la phrase
+    /// de secours). Erreur si aucune ligne n'a changé.
+    fn update_recovery_wrap(
         &self,
         record: &KeyRecord,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Transition legacy : supprime l'enveloppe phrase de passe côté
+    /// serveur (`null` + version 2). Erreur si aucune ligne n'a changé.
+    fn clear_passphrase_wrap(
+        &self,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Crée une session d'appairage dans le relais `pairing_sessions`.
+    fn create_pairing_session(
+        &self,
+        row: &PairingSessionRow,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Session d'appairage par identifiant, `None` si inconnue (ou autre
+    /// compte : RLS ne rend que les lignes propres).
+    fn fetch_pairing_session(
+        &self,
+        session_id: &str,
+    ) -> impl std::future::Future<Output = Result<Option<PairingSessionRow>, DayaliError>> + Send;
+    /// Session d'appairage en attente par empreinte du code court.
+    fn fetch_pairing_session_by_code_hash(
+        &self,
+        code_hash: &str,
+    ) -> impl std::future::Future<Output = Result<Option<PairingSessionRow>, DayaliError>> + Send;
+    /// Approuve une session en attente en y déposant la clé scellée et la
+    /// clé publique éphémère de l'approbateur (la colonne `public_key`
+    /// porte celle du demandeur en `pending`, celle de l'approbateur une
+    /// fois `approved` : le demandeur en a besoin pour ouvrir la charge).
+    /// Conditionnel (`status = pending`) et vérifié à 1 ligne : une session
+    /// déjà approuvée/récupérée est refusée, jamais écrasée.
+    fn approve_pairing_session(
+        &self,
+        session_id: &str,
+        encrypted_payload: &str,
+        approver_public_key: &str,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Incrémente le compteur de codes faux d'une session en attente
+    /// (best effort, plafond 5 côté client comme la PWA).
+    fn record_pairing_failed_attempt(
+        &self,
+        session_id: &str,
+        attempts: i64,
+    ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Marque une session approuvée comme récupérée et efface la charge
+    /// scellée. Conditionnel (`status = approved`), vérifié à 1 ligne.
+    fn claim_pairing_session(
+        &self,
+        session_id: &str,
     ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
 }
 
@@ -658,29 +710,32 @@ pub async fn sync_once<R: RemoteStore>(
 // Clés de chiffrement : état, déverrouillage, configuration initiale
 // ---------------------------------------------------------------------------
 
-/// État du chiffrement pour l'UI : `unlocked` si la clé est en mémoire,
-/// sinon lecture de `user_keys` (`locked` si un enregistrement existe,
-/// `not-configured` au premier appareil).
-pub async fn encryption_state<R: RemoteStore>(
-    remote: &R,
-    unlocked: bool,
-) -> Result<&'static str, DayaliError> {
-    if unlocked {
-        return Ok("unlocked");
-    }
-    match remote.fetch_key_record().await? {
-        Some(_) => Ok("locked"),
-        None => Ok("not-configured"),
+/// `true` si l'enregistrement porte encore l'ancienne enveloppe phrase de
+/// passe (v1 legacy, transition à faire ou à terminer).
+pub fn has_legacy_envelope(record: &KeyRecord) -> bool {
+    record.wrapped_key_passphrase.is_some() || record.passphrase_salt.is_some()
+}
+
+/// État du chiffrement pour l'UI, fonction pure de l'enregistrement
+/// serveur et de la présence d'une clé utilisable sur cet appareil :
+/// `not-configured` (premier appareil), `ready` (clé sur l'appareil),
+/// `legacy-transition` (ancien modèle, clé absente), `pairing-required`
+/// (clés existantes, clé absente de cet appareil).
+pub fn encryption_state_name(record: Option<&KeyRecord>, key_on_device: bool) -> &'static str {
+    match record {
+        None => "not-configured",
+        Some(_) if key_on_device => "ready",
+        Some(record) if has_legacy_envelope(record) => "legacy-transition",
+        Some(_) => "pairing-required",
     }
 }
 
 /// Empreinte SHA-256 (hex) de l'enregistrement de clés courant, même
-/// forme canonique que la PWA (`keyRecordFingerprint`). Lie une clé
-/// mémorisée sur l'appareil (§12.11) aux enveloppes exactes du
-/// déverrouillage : phrase changée sur un autre appareil, clés recréées
-/// ou enregistrement disparu = empreinte différente = invalidation
-/// propre au lieu d'un déverrouillage périmé silencieux. Aucun secret :
-/// enveloppes et sels sont déjà stockés côté serveur.
+/// forme canonique que la PWA (`keyRecordFingerprint`). Lie la clé de
+/// l'appareil aux enveloppes exactes connues : clés recréées, secours
+/// régénéré ailleurs ou enregistrement disparu = empreinte différente =
+/// invalidation propre au lieu d'un déverrouillage périmé silencieux.
+/// Aucun secret : enveloppes et sels sont déjà stockés côté serveur.
 pub fn key_record_fingerprint(record: &KeyRecord) -> String {
     let canonical = serde_json::json!([
         record.version,
@@ -716,28 +771,39 @@ fn no_key_record() -> DayaliError {
     )
 }
 
-/// Déverrouille la clé de données avec la phrase de passe. Rend la clé et
-/// l'enregistrement déverrouillé (pour l'empreinte de l'opt-in appareil).
-/// Erreur explicite si la phrase est fausse (`E_UNAUTHORIZED`, message
-/// dédié) — à ne pas confondre avec une erreur réseau (`E_NETWORK`).
-pub async fn unlock_with_passphrase<R: RemoteStore>(
+/// Configuration initiale (premier appareil) : génère automatiquement la
+/// clé de données et la phrase de secours, crée l'enregistrement v2
+/// (seule enveloppe : le secours). Refuse si un enregistrement existe
+/// déjà — écraser des enveloppes rendrait les données illisibles. Rend la
+/// clé (à stocker sur l'appareil par l'appelant), la phrase de secours
+/// (à afficher une seule fois) et l'enregistrement créé.
+pub async fn setup_encryption<R: RemoteStore>(
     remote: &R,
-    passphrase: &str,
-) -> Result<(DataKey, KeyRecord), DayaliError> {
-    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
-    let key = dayali_crypto::unwrap_with_passphrase(&record, passphrase).map_err(crypto_error)?;
-    Ok((key, record))
+) -> Result<(DataKey, String, KeyRecord), DayaliError> {
+    if remote.fetch_key_record().await?.is_some() {
+        return Err(DayaliError::new(
+            ErrorCode::Conflict,
+            "des clés existent déjà pour ce compte (configurées sur un autre appareil) : appairez cet appareil ou utilisez votre phrase de secours",
+        ));
+    }
+    let key = dayali_crypto::generate_data_key().map_err(crypto_error)?;
+    let recovery = dayali_crypto::generate_recovery_phrase().map_err(crypto_error)?;
+    let record = dayali_crypto::create_key_record_without_passphrase(
+        &key,
+        &recovery.entropy[..],
+        &dayali_crypto::KdfParams::default(),
+    )
+    .map_err(crypto_error)?;
+    remote.insert_key_record(&record).await?;
+    Ok((key, recovery.phrase, record))
 }
 
-/// Déverrouille avec la phrase de secours (12 mots). Si `new_passphrase`
-/// est fournie, l'enveloppe phrase de passe est ré-enveloppée et mise à
-/// jour à distance (l'enveloppe de secours ne bouge pas). Rend la clé et
-/// l'enregistrement **après** ré-enveloppement éventuel, pour que
-/// l'empreinte de l'opt-in appareil corresponde aux enveloppes courantes.
-pub async fn unlock_with_recovery<R: RemoteStore>(
+/// Récupération par la phrase de secours (12 mots) : déballage de
+/// l'enveloppe serveur. Erreur explicite si la phrase est mauvaise
+/// (`E_UNAUTHORIZED`) ou mal recopiée (`E_SCHEMA_INVALID`).
+pub async fn recover_with_phrase<R: RemoteStore>(
     remote: &R,
     phrase: &str,
-    new_passphrase: Option<&str>,
 ) -> Result<(DataKey, KeyRecord), DayaliError> {
     let entropy = dayali_crypto::recovery_entropy_from_phrase(phrase).map_err(crypto_error)?;
     let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
@@ -751,41 +817,495 @@ pub async fn unlock_with_recovery<R: RemoteStore>(
                 other => crypto_error(other),
             },
         )?;
-    if let Some(new_passphrase) = new_passphrase {
-        let updated = dayali_crypto::rewrap_with_passphrase(&record, &key, new_passphrase)
-            .map_err(crypto_error)?;
-        remote.update_passphrase_wrap(&updated).await?;
-        return Ok((key, updated));
-    }
     Ok((key, record))
 }
 
-/// Configuration initiale (premier appareil = bureau) : génère la clé de
-/// données et la phrase de secours, crée l'enregistrement `user_keys`.
-/// Refuse si un enregistrement existe déjà — écraser des enveloppes
-/// rendrait les données synchronisées illisibles. Rend la clé déverrouillée,
-/// la phrase de secours (à afficher une seule fois) et l'enregistrement créé.
-pub async fn setup_encryption<R: RemoteStore>(
+/// Régénère la phrase de secours : nouvelle enveloppe serveur pour la même
+/// clé de données. Rend la nouvelle phrase (affichée une fois) et
+/// l'enregistrement après mise à jour, pour réécrire l'empreinte de la
+/// clé d'appareil. Les autres appareils, dont l'empreinte ne correspondra
+/// plus, devront être réappairés ou récupérés avec la nouvelle phrase.
+pub async fn regenerate_recovery<R: RemoteStore>(
+    remote: &R,
+    key: &DataKey,
+) -> Result<(String, KeyRecord), DayaliError> {
+    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
+    let recovery = dayali_crypto::generate_recovery_phrase().map_err(crypto_error)?;
+    let updated = dayali_crypto::rewrap_with_recovery(&record, key, &recovery.entropy[..])
+        .map_err(crypto_error)?;
+    remote.update_recovery_wrap(&updated).await?;
+    Ok((recovery.phrase, updated))
+}
+
+/// Résultat d'une transition legacy : clé et enregistrement à jour, plus
+/// un avertissement éventuel si la suppression serveur a échoué (état prêt
+/// localement, jamais d'enfermement).
+pub struct TransitionOutcome {
+    pub key: DataKey,
+    pub record: KeyRecord,
+    pub warning: Option<String>,
+}
+
+impl std::fmt::Debug for TransitionOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransitionOutcome")
+            .field("key", &self.key)
+            .field("record", &self.record)
+            .field("warning", &self.warning)
+            .finish()
+    }
+}
+
+/// Transition depuis l'ancien modèle : déverrouille l'enveloppe phrase de
+/// passe une dernière fois, puis supprime cette enveloppe côté serveur
+/// (`null` + version 2). Si la suppression échoue, la clé reste utilisable
+/// localement et l'avertissement explique de réessayer ; l'empreinte
+/// rendue est alors celle de l'ancien enregistrement, cohérente avec le
+/// serveur.
+pub async fn transition_legacy<R: RemoteStore>(
     remote: &R,
     passphrase: &str,
-) -> Result<(DataKey, String, KeyRecord), DayaliError> {
-    if remote.fetch_key_record().await?.is_some() {
+) -> Result<TransitionOutcome, DayaliError> {
+    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
+    if !has_legacy_envelope(&record) {
         return Err(DayaliError::new(
             ErrorCode::Conflict,
-            "des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours",
+            "aucune ancienne enveloppe phrase de passe à transitionner pour ce compte",
         ));
     }
-    let key = dayali_crypto::generate_data_key().map_err(crypto_error)?;
-    let recovery = dayali_crypto::generate_recovery_phrase().map_err(crypto_error)?;
-    let record = dayali_crypto::create_key_record(
-        &key,
-        passphrase,
-        &recovery.entropy[..],
-        &dayali_crypto::KdfParams::default(),
+    let key =
+        dayali_crypto::unwrap_with_passphrase(&record, passphrase).map_err(
+            |error| match error {
+                CryptoError::WrongSecret => {
+                    DayaliError::new(ErrorCode::Unauthorized, "phrase de passe incorrecte")
+                }
+                other => crypto_error(other),
+            },
+        )?;
+    match remote.clear_passphrase_wrap().await {
+        Ok(()) => {
+            let mut updated = record;
+            updated.version = 2;
+            updated.wrapped_key_passphrase = None;
+            updated.passphrase_salt = None;
+            Ok(TransitionOutcome {
+                key,
+                record: updated,
+                warning: None,
+            })
+        }
+        Err(error) => Ok(TransitionOutcome {
+            key,
+            record,
+            warning: Some(format!(
+                "clé stockée sur cet appareil, mais la suppression de l'ancienne enveloppe phrase de passe côté serveur a échoué ({}) : réessayez la transition plus tard, vos données restent accessibles",
+                error.message
+            )),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Appairage d'appareil (relais `pairing_sessions`)
+// ---------------------------------------------------------------------------
+
+/// Durée de vie d'une session d'appairage, imposée côté client à la
+/// création (`expires_at`) et revérifiée à chaque lecture.
+pub const PAIRING_TTL_MINUTES: i64 = 5;
+
+/// Plafond de codes faux présentés contre une session : au-delà, elle est
+/// abandonnée et il faut générer un nouveau code (même plafond que la PWA).
+pub const PAIRING_MAX_ATTEMPTS: i64 = 5;
+
+/// Ligne `pairing_sessions` telle qu'échangée avec PostgREST (snake_case,
+/// migration 0003). Ne contient aucun secret en clair : empreinte du code
+/// court, clé publique éphémère du nouvel appareil, et — une fois
+/// approuvée — la clé de données scellée pour cette clé publique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingSessionRow {
+    pub id: String,
+    pub user_id: String,
+    pub code_hash: String,
+    pub public_key: String,
+    pub device_label: Option<String>,
+    /// `pending`, `approved` ou `claimed` (l'expiration est calculée
+    /// depuis `expires_at`, pas stockée).
+    pub status: String,
+    pub encrypted_payload: Option<String>,
+    pub attempts: i64,
+    pub expires_at: String,
+    #[serde(skip_serializing, default)]
+    pub created_at: String,
+    #[serde(skip_serializing, default)]
+    pub updated_at: String,
+}
+
+impl PairingSessionRow {
+    /// `true` si la session a dépassé son `expires_at` (illisible = expirée,
+    /// jamais le contraire).
+    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+        parse_iso(&self.expires_at).map_or(true, |expires| expires <= now)
+    }
+}
+
+/// Adaptateur vers `dayali_crypto::pairing` (chantier A, protocole p1).
+///
+/// Sens du scellement : l'approbateur génère sa propre paire éphémère ;
+/// `seal` rend la charge `p1.…` et sa clé publique, déposée dans la
+/// colonne `public_key` du relais à l'approbation (elle portait celle du
+/// demandeur en `pending`). Le demandeur ouvre avec sa paire et cette clé
+/// publique d'approbateur.
+pub mod pairing_crypto {
+    use dayali_crypto::{CryptoError, DataKey};
+
+    pub use dayali_crypto::pairing::PairingKeyPair;
+
+    /// Charge scellée + clé publique éphémère de l'approbateur.
+    pub struct Sealed {
+        pub payload: String,
+        pub approver_public_key: String,
+    }
+
+    pub fn generate_keypair() -> Result<PairingKeyPair, CryptoError> {
+        dayali_crypto::pairing::generate_pairing_key_pair()
+    }
+
+    pub fn seal(
+        data_key: &DataKey,
+        requester_public_b64: &str,
+        session_id: &str,
+        user_id: &str,
+    ) -> Result<Sealed, CryptoError> {
+        let sealed = dayali_crypto::pairing::seal_data_key_for_pairing(
+            data_key,
+            requester_public_b64,
+            session_id,
+            user_id,
+        )?;
+        Ok(Sealed {
+            payload: sealed.payload,
+            approver_public_key: sealed.public_key_b64,
+        })
+    }
+
+    pub fn open(
+        key_pair: &PairingKeyPair,
+        approver_public_b64: &str,
+        payload: &str,
+        session_id: &str,
+        user_id: &str,
+    ) -> Result<DataKey, CryptoError> {
+        dayali_crypto::pairing::open_pairing_payload(
+            key_pair,
+            approver_public_b64,
+            payload,
+            session_id,
+            user_id,
+        )
+    }
+
+    /// Code court normalisé (8 caractères, sans tiret), fraîchement généré.
+    pub fn generate_code8() -> Result<String, CryptoError> {
+        let display = dayali_crypto::pairing::generate_pairing_code()?;
+        dayali_crypto::pairing::normalize_pairing_code(&display)
+    }
+
+    /// Normalise un code saisi (casse, tirets, espaces tolérés).
+    pub fn normalize_code(input: &str) -> Option<String> {
+        dayali_crypto::pairing::normalize_pairing_code(input).ok()
+    }
+
+    /// Empreinte SHA-256 hex du code normalisé, stockée dans le relais.
+    pub fn code_hash(code8: &str) -> Result<String, CryptoError> {
+        dayali_crypto::pairing::pairing_code_hash(code8)
+    }
+
+    /// Empreinte affichable d'une clé publique, forme `XXXX-XXXX`.
+    pub fn fingerprint(public_b64: &str) -> Result<String, CryptoError> {
+        dayali_crypto::pairing::pairing_fingerprint(public_b64)
+    }
+
+    pub fn format_qr(
+        session_id: &str,
+        code8: &str,
+        public_b64: &str,
+    ) -> Result<String, CryptoError> {
+        dayali_crypto::pairing::format_pairing_qr(&dayali_crypto::pairing::PairingQr {
+            session_id: session_id.to_string(),
+            code: code8.to_string(),
+            public_key_b64: public_b64.to_string(),
+        })
+    }
+
+    /// Chaîne QR décomposée : session, code normalisé, clé publique.
+    pub struct ParsedQr {
+        pub session_id: String,
+        pub code8: String,
+        pub public_key: String,
+    }
+
+    pub fn parse_qr(input: &str) -> Result<ParsedQr, CryptoError> {
+        let parsed = dayali_crypto::pairing::parse_pairing_qr(input)?;
+        Ok(ParsedQr {
+            session_id: parsed.session_id,
+            code8: parsed.code,
+            public_key: parsed.public_key_b64,
+        })
+    }
+}
+
+/// Session d'appairage créée par ce nouvel appareil : le secret éphémère
+/// reste en mémoire (jamais persisté), le reste est affiché à l'utilisateur.
+pub struct PairingStartOutcome {
+    pub secret: pairing_crypto::PairingKeyPair,
+    pub public_key: String,
+    pub session_id: String,
+    /// Code affiché, forme `XXXX-XXXX`.
+    pub code: String,
+    pub qr_payload: String,
+    pub fingerprint: String,
+    pub expires_at: String,
+}
+
+/// Nouvel appareil : génère la paire éphémère et le code court, crée la
+/// session dans le relais (TTL 5 minutes). Refuse si aucun enregistrement
+/// de clés n'existe (premier appareil : c'est `setup_encryption`).
+pub async fn pairing_start<R: RemoteStore>(
+    remote: &R,
+    user_id: &str,
+    device_label: &str,
+    now: DateTime<Utc>,
+) -> Result<PairingStartOutcome, DayaliError> {
+    if remote.fetch_key_record().await?.is_none() {
+        return Err(no_key_record());
+    }
+    let secret = pairing_crypto::generate_keypair().map_err(crypto_error)?;
+    let public_key = secret.public_key_b64();
+    let code8 = pairing_crypto::generate_code8().map_err(crypto_error)?;
+    let session_id = uuid::Uuid::now_v7().to_string();
+    let expires_at = to_iso(now + chrono::Duration::minutes(PAIRING_TTL_MINUTES));
+    let row = PairingSessionRow {
+        id: session_id.clone(),
+        user_id: user_id.to_string(),
+        code_hash: pairing_crypto::code_hash(&code8).map_err(crypto_error)?,
+        public_key: public_key.clone(),
+        device_label: Some(device_label.to_string()),
+        status: "pending".to_string(),
+        encrypted_payload: None,
+        attempts: 0,
+        expires_at: expires_at.clone(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    remote.create_pairing_session(&row).await?;
+    Ok(PairingStartOutcome {
+        secret,
+        qr_payload: pairing_crypto::format_qr(&session_id, &code8, &public_key)
+            .map_err(crypto_error)?,
+        fingerprint: pairing_crypto::fingerprint(&public_key).map_err(crypto_error)?,
+        code: format!("{}-{}", &code8[..4], &code8[4..]),
+        public_key,
+        session_id,
+        expires_at,
+    })
+}
+
+/// Résultat d'une interrogation d'appairage par le nouvel appareil. Si
+/// `approved`, la clé est déchiffrée mais la session n'est pas encore
+/// marquée récupérée : l'appelant stocke d'abord la clé sur l'appareil,
+/// puis appelle [`pairing_claim`] — un échec de stockage ne doit pas
+/// perdre la clé scellée.
+pub struct PairingPollOutcome {
+    /// `pending`, `approved`, `expired` ou `claimed`.
+    pub state: &'static str,
+    pub key: Option<DataKey>,
+    pub record: Option<KeyRecord>,
+}
+
+pub async fn pairing_poll<R: RemoteStore>(
+    remote: &R,
+    secret: &pairing_crypto::PairingKeyPair,
+    session_id: &str,
+    user_id: &str,
+    now: DateTime<Utc>,
+) -> Result<PairingPollOutcome, DayaliError> {
+    let row = remote
+        .fetch_pairing_session(session_id)
+        .await?
+        .ok_or_else(|| {
+            DayaliError::new(
+                ErrorCode::NotFound,
+                "session d'appairage introuvable : générez un nouveau code",
+            )
+        })?;
+    let outcome = |state: &'static str| PairingPollOutcome {
+        state,
+        key: None,
+        record: None,
+    };
+    if row.status == "claimed" {
+        return Ok(outcome("claimed"));
+    }
+    if row.is_expired(now) {
+        return Ok(outcome("expired"));
+    }
+    if row.status == "pending" {
+        return Ok(outcome("pending"));
+    }
+    if row.status != "approved" {
+        return Err(DayaliError::new(
+            ErrorCode::SchemaInvalid,
+            format!("état de session d'appairage inconnu : {}", row.status),
+        ));
+    }
+    let payload = row.encrypted_payload.as_deref().ok_or_else(|| {
+        DayaliError::new(
+            ErrorCode::SchemaInvalid,
+            "session approuvée sans charge scellée : générez un nouveau code",
+        )
+    })?;
+    // En `approved`, `public_key` porte la clé éphémère de l'approbateur.
+    let key = pairing_crypto::open(secret, &row.public_key, payload, session_id, user_id)
+        .map_err(|error| match error {
+            CryptoError::WrongSecret => DayaliError::new(
+                ErrorCode::Unauthorized,
+                "charge d'appairage illisible : générez un nouveau code et réapprouvez depuis l'autre appareil",
+            ),
+            other => crypto_error(other),
+        })?;
+    let record = remote.fetch_key_record().await?.ok_or_else(no_key_record)?;
+    Ok(PairingPollOutcome {
+        state: "approved",
+        key: Some(key),
+        record: Some(record),
+    })
+}
+
+/// Marque la session récupérée (et efface la charge scellée côté relais).
+pub async fn pairing_claim<R: RemoteStore>(
+    remote: &R,
+    session_id: &str,
+) -> Result<(), DayaliError> {
+    remote.claim_pairing_session(session_id).await
+}
+
+/// Appareil approbateur : retrouve une session en attente par code court
+/// saisi ou chaîne QR collée. En mode QR, session, code et clé publique
+/// sont recoupés avec la ligne du relais (anti-substitution) ; en mode
+/// code, l'empreinte du code désigne la session. Refuse expirée ou déjà
+/// traitée.
+pub async fn pairing_lookup<R: RemoteStore>(
+    remote: &R,
+    code_or_qr: &str,
+    now: DateTime<Utc>,
+) -> Result<PairingSessionRow, DayaliError> {
+    let input = code_or_qr.trim();
+    let row = if input.starts_with("dayali-pair:") {
+        let parsed = pairing_crypto::parse_qr(input).map_err(|_| {
+            DayaliError::schema_invalid(
+                "/codeOrQr",
+                "chaîne QR d'appairage illisible : collez-la en entier, ou saisissez le code à 8 caractères",
+            )
+        })?;
+        let row = remote
+            .fetch_pairing_session(&parsed.session_id)
+            .await?
+            .ok_or_else(pairing_not_found)?;
+        let code8 = pairing_crypto::normalize_code(&parsed.code8).ok_or_else(|| {
+            DayaliError::schema_invalid("/codeOrQr", "code d'appairage illisible dans la chaîne QR")
+        })?;
+        if row.code_hash != pairing_crypto::code_hash(&code8).map_err(crypto_error)?
+            || row.public_key != parsed.public_key
+        {
+            let _ = remote
+                .record_pairing_failed_attempt(&row.id, row.attempts)
+                .await;
+            return Err(DayaliError::new(
+                ErrorCode::Unauthorized,
+                "chaîne QR incohérente avec la session d'appairage : ne l'approuvez pas, régénérez un code sur le nouvel appareil",
+            ));
+        }
+        row
+    } else {
+        let code8 = pairing_crypto::normalize_code(input).ok_or_else(|| {
+            DayaliError::schema_invalid(
+                "/codeOrQr",
+                "code d'appairage illisible : saisissez le code à 8 caractères ou collez la chaîne QR complète",
+            )
+        })?;
+        remote
+            .fetch_pairing_session_by_code_hash(
+                &pairing_crypto::code_hash(&code8).map_err(crypto_error)?,
+            )
+            .await?
+            .ok_or_else(pairing_not_found)?
+    };
+    if row.is_expired(now) {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "code d'appairage expiré : générez-en un nouveau sur le nouvel appareil",
+        ));
+    }
+    if row.status != "pending" {
+        return Err(DayaliError::new(
+            ErrorCode::Conflict,
+            "cette session d'appairage a déjà été approuvée ou récupérée",
+        ));
+    }
+    if row.attempts >= PAIRING_MAX_ATTEMPTS {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "trop de codes faux présentés contre cette demande : elle est abandonnée, générez un nouveau code sur le nouvel appareil",
+        ));
+    }
+    Ok(row)
+}
+
+fn pairing_not_found() -> DayaliError {
+    DayaliError::new(
+        ErrorCode::NotFound,
+        "aucune session d'appairage en attente pour ce code : vérifiez le code et qu'il n'a pas expiré",
     )
-    .map_err(crypto_error)?;
-    remote.insert_key_record(&record).await?;
-    Ok((key, recovery.phrase, record))
+}
+
+/// Appareil approbateur déverrouillé : scelle la clé de données pour la
+/// clé publique éphémère du nouvel appareil et dépose la charge dans le
+/// relais. Refuse expirée ou déjà approuvée (revérifié, puis écriture
+/// conditionnelle à 1 ligne côté relais).
+pub async fn pairing_approve<R: RemoteStore>(
+    remote: &R,
+    key: &DataKey,
+    session_id: &str,
+    user_id: &str,
+    now: DateTime<Utc>,
+) -> Result<(), DayaliError> {
+    let row = remote
+        .fetch_pairing_session(session_id)
+        .await?
+        .ok_or_else(pairing_not_found)?;
+    if row.is_expired(now) {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "code d'appairage expiré : générez-en un nouveau sur le nouvel appareil",
+        ));
+    }
+    if row.status != "pending" {
+        return Err(DayaliError::new(
+            ErrorCode::Conflict,
+            "cette session d'appairage a déjà été approuvée ou récupérée",
+        ));
+    }
+    if row.attempts >= PAIRING_MAX_ATTEMPTS {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "trop de codes faux présentés contre cette demande : elle est abandonnée, générez un nouveau code sur le nouvel appareil",
+        ));
+    }
+    let sealed =
+        pairing_crypto::seal(key, &row.public_key, session_id, user_id).map_err(crypto_error)?;
+    remote
+        .approve_pairing_session(session_id, &sealed.payload, &sealed.approver_public_key)
+        .await
 }
 
 /// Erreur « vault non lié » : l'échange exige une liaison active.
@@ -1484,16 +2004,16 @@ impl SessionStore for InMemorySessionStore {
 }
 
 // ---------------------------------------------------------------------------
-// Clé mémorisée sur l'appareil (opt-in « Rester déverrouillé », §12.11)
+// Clé sur l'appareil (trousseau système, liée vault + compte)
 // ---------------------------------------------------------------------------
 
-/// AAD du contrôle d'intégrité local de la clé mémorisée. Même étiquette
+/// AAD du contrôle d'intégrité local de la clé d'appareil. Même étiquette
 /// que la PWA ; jamais stockée côté serveur, hors format e2e-v1.
 const DEVICE_UNLOCK_CHECK_AAD: &str = "dayali-companion:device-unlock-check:v1";
 
 /// Clé de données restaurée depuis le trousseau de cet appareil, avec
-/// l'empreinte des enveloppes au moment où elle a été mémorisée.
-pub struct RememberedDataKey {
+/// l'empreinte des enveloppes au moment où elle a été stockée.
+pub struct DeviceDataKey {
     pub key: DataKey,
     pub key_record_fingerprint: String,
 }
@@ -1503,7 +2023,7 @@ pub struct RememberedDataKey {
 /// fichier du vault ni du disque applicatif.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RememberedKeyPayload {
+struct DeviceKeyPayload {
     version: u32,
     vault_id: String,
     user_id: String,
@@ -1534,7 +2054,7 @@ fn hex_decode_32(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn encode_remembered_key(
+fn encode_device_key(
     vault_id: &str,
     user_id: &str,
     key: &DataKey,
@@ -1546,7 +2066,7 @@ fn encode_remembered_key(
         DEVICE_UNLOCK_CHECK_AAD,
     )
     .map_err(crypto_error)?;
-    let payload = RememberedKeyPayload {
+    let payload = DeviceKeyPayload {
         version: 1,
         vault_id: vault_id.to_string(),
         user_id: user_id.to_string(),
@@ -1563,9 +2083,9 @@ fn encode_remembered_key(
 
 /// Décode et valide une charge utile pour ce couple exact vault + compte.
 /// `None` = absente de fait : corrompue, altérée ou pour un autre couple
-/// (l'appelant supprime alors l'entrée et redemande la phrase de passe).
-fn decode_remembered_key(json: &str, vault_id: &str, user_id: &str) -> Option<RememberedDataKey> {
-    let payload: RememberedKeyPayload = serde_json::from_str(json).ok()?;
+/// (l'appelant supprime alors l'entrée ; il faudra réappairer ou récupérer).
+fn decode_device_key(json: &str, vault_id: &str, user_id: &str) -> Option<DeviceDataKey> {
+    let payload: DeviceKeyPayload = serde_json::from_str(json).ok()?;
     if payload.version != 1 || payload.vault_id != vault_id || payload.user_id != user_id {
         return None;
     }
@@ -1575,22 +2095,21 @@ fn decode_remembered_key(json: &str, vault_id: &str, user_id: &str) -> Option<Re
     if plaintext != device_check_plaintext(vault_id, user_id) {
         return None;
     }
-    Some(RememberedDataKey {
+    Some(DeviceDataKey {
         key,
         key_record_fingerprint: payload.key_record_fingerprint,
     })
 }
 
-/// Stockage de la clé mémorisée sur cet appareil, lié au couple
-/// vault + compte. Production : trousseau du système, même service que la
-/// session mais entrée séparée (`KeyringDeviceKeyStore`). Tests : mémoire
+/// Stockage de la clé sur cet appareil, lié au couple vault + compte.
+/// Production : trousseau du système, même service que la session mais
+/// entrée séparée (`KeyringDeviceKeyStore`). Tests : mémoire
 /// (`InMemoryDeviceKeyStore`), même sérialisation/validation.
 pub trait DeviceKeyStore {
-    /// Clé mémorisée pour ce couple, `None` si absente ou invalide
-    /// (invalide = entrée supprimée au passage, jamais utilisée).
-    fn load(&self, vault_id: &str, user_id: &str)
-        -> Result<Option<RememberedDataKey>, DayaliError>;
-    /// Mémorise (ou remplace) la clé de ce couple, avec l'empreinte des
+    /// Clé de ce couple, `None` si absente ou invalide (invalide = entrée
+    /// supprimée au passage, jamais utilisée).
+    fn load(&self, vault_id: &str, user_id: &str) -> Result<Option<DeviceDataKey>, DayaliError>;
+    /// Stocke (ou remplace) la clé de ce couple, avec l'empreinte des
     /// enveloppes courantes.
     fn save(
         &self,
@@ -1599,7 +2118,8 @@ pub trait DeviceKeyStore {
         key: &DataKey,
         key_record_fingerprint: &str,
     ) -> Result<(), DayaliError>;
-    /// Supprime l'entrée de ce couple (verrouillage, déliaison, opt-out).
+    /// Supprime l'entrée de ce couple (retrait de l'appareil, déliaison,
+    /// changement de compte ou de vault).
     fn delete(&self, vault_id: &str, user_id: &str) -> Result<(), DayaliError>;
 }
 
@@ -1613,15 +2133,11 @@ fn device_key_account(vault_id: &str, user_id: &str) -> String {
 pub struct KeyringDeviceKeyStore;
 
 impl DeviceKeyStore for KeyringDeviceKeyStore {
-    fn load(
-        &self,
-        vault_id: &str,
-        user_id: &str,
-    ) -> Result<Option<RememberedDataKey>, DayaliError> {
+    fn load(&self, vault_id: &str, user_id: &str) -> Result<Option<DeviceDataKey>, DayaliError> {
         let entry = keyring::Entry::new(KEYRING_SERVICE, &device_key_account(vault_id, user_id))
             .map_err(keyring_error)?;
         match entry.get_password() {
-            Ok(json) => match decode_remembered_key(&json, vault_id, user_id) {
+            Ok(json) => match decode_device_key(&json, vault_id, user_id) {
                 Some(remembered) => Ok(Some(remembered)),
                 None => {
                     // Entrée corrompue/altérée : la supprimer plutôt que
@@ -1644,7 +2160,7 @@ impl DeviceKeyStore for KeyringDeviceKeyStore {
     ) -> Result<(), DayaliError> {
         let entry = keyring::Entry::new(KEYRING_SERVICE, &device_key_account(vault_id, user_id))
             .map_err(keyring_error)?;
-        let json = encode_remembered_key(vault_id, user_id, key, key_record_fingerprint)?;
+        let json = encode_device_key(vault_id, user_id, key, key_record_fingerprint)?;
         entry.set_password(&json).map_err(keyring_error)
     }
 
@@ -1690,11 +2206,7 @@ impl InMemoryDeviceKeyStore {
 
 #[cfg(test)]
 impl DeviceKeyStore for InMemoryDeviceKeyStore {
-    fn load(
-        &self,
-        vault_id: &str,
-        user_id: &str,
-    ) -> Result<Option<RememberedDataKey>, DayaliError> {
+    fn load(&self, vault_id: &str, user_id: &str) -> Result<Option<DeviceDataKey>, DayaliError> {
         let json = self
             .entries
             .lock()
@@ -1703,7 +2215,7 @@ impl DeviceKeyStore for InMemoryDeviceKeyStore {
             .cloned();
         match json {
             None => Ok(None),
-            Some(json) => match decode_remembered_key(&json, vault_id, user_id) {
+            Some(json) => match decode_device_key(&json, vault_id, user_id) {
                 Some(remembered) => Ok(Some(remembered)),
                 None => {
                     self.delete(vault_id, user_id)?;
@@ -1720,7 +2232,7 @@ impl DeviceKeyStore for InMemoryDeviceKeyStore {
         key: &DataKey,
         key_record_fingerprint: &str,
     ) -> Result<(), DayaliError> {
-        let json = encode_remembered_key(vault_id, user_id, key, key_record_fingerprint)?;
+        let json = encode_device_key(vault_id, user_id, key, key_record_fingerprint)?;
         self.entries
             .lock()
             .unwrap()
@@ -1737,23 +2249,18 @@ impl DeviceKeyStore for InMemoryDeviceKeyStore {
     }
 }
 
-/// Applique le choix opt-in après un déverrouillage manuel : mémoriser la
-/// clé (avec l'empreinte des enveloppes courantes) si coché, supprimer
-/// toute entrée existante sinon. Un échec lève : on ne prétend jamais
-/// avoir mémorisé (ou oublié) quand ce n'est pas le cas.
-pub fn remember_or_forget<S: DeviceKeyStore>(
+/// Stocke la clé sur cet appareil, avec l'empreinte des enveloppes
+/// courantes. Toujours, sans opt-in : c'est le modèle de clés (création,
+/// appairage, récupération, transition). Un échec lève : on ne prétend
+/// jamais avoir stocké la clé quand ce n'est pas le cas.
+pub fn store_device_key<S: DeviceKeyStore>(
     store: &S,
     vault_id: &str,
     user_id: &str,
     key: &DataKey,
     record: &KeyRecord,
-    remember: bool,
 ) -> Result<(), DayaliError> {
-    if remember {
-        store.save(vault_id, user_id, key, &key_record_fingerprint(record))
-    } else {
-        store.delete(vault_id, user_id)
-    }
+    store.save(vault_id, user_id, key, &key_record_fingerprint(record))
 }
 
 /// Client PostgREST construit depuis une liaison active.
@@ -1791,6 +2298,115 @@ impl SupabaseRemote {
     /// Remplace le jeton d'accès (après refresh) sans reconstruire le client.
     pub fn set_access_token(&mut self, access_token: String) {
         self.access_token = access_token;
+    }
+
+    /// PATCH `user_keys` de ce compte, vérifié à exactement 1 ligne.
+    async fn patch_user_keys(
+        &self,
+        body: serde_json::Value,
+        context: &str,
+    ) -> Result<(), DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .patch(format!(
+                "{}/rest/v1/user_keys?user_id=eq.{}",
+                self.base_url, self.user_id
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Prefer", "return=representation")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, context))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(response.status(), context));
+        }
+        let rows: Vec<UserKeysRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, context))?;
+        if rows.len() != 1 {
+            return Err(DayaliError::new(
+                ErrorCode::NotFound,
+                format!("{context} impossible : enregistrement introuvable ou ambigu"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Première session d'appairage de ce compte matching le filtre
+    /// PostgREST donné (sans le `?` initial).
+    async fn fetch_pairing_session_where(
+        &self,
+        filter: &str,
+    ) -> Result<Option<PairingSessionRow>, DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .get(format!(
+                "{}/rest/v1/pairing_sessions?select=*&user_id=eq.{}&{}&limit=1",
+                self.base_url, self.user_id, filter
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture de la session d'appairage"))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "lecture de la session d'appairage",
+            ));
+        }
+        let rows: Vec<PairingSessionRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture de la session d'appairage"))?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// PATCH conditionnel d'une session d'appairage (`status` attendu),
+    /// vérifié à exactement 1 ligne : une course (déjà approuvée ou
+    /// récupérée entre-temps) est un conflit explicite, jamais un écrasement.
+    async fn patch_pairing_session(
+        &self,
+        session_id: &str,
+        expected_status: &str,
+        body: serde_json::Value,
+        context: &str,
+    ) -> Result<(), DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .patch(format!(
+                "{}/rest/v1/pairing_sessions?id=eq.{}&user_id=eq.{}&status=eq.{}",
+                self.base_url, session_id, self.user_id, expected_status
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Prefer", "return=representation")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, context))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(response.status(), context));
+        }
+        let rows: Vec<PairingSessionRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, context))?;
+        if rows.len() != 1 {
+            return Err(DayaliError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "{context} impossible : session déjà traitée ou expirée, générez un nouveau code"
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn rest_headers(&self) -> (String, String) {
@@ -1910,7 +2526,7 @@ impl RemoteStore for SupabaseRemote {
         if response.status() == reqwest::StatusCode::CONFLICT {
             return Err(DayaliError::new(
                 ErrorCode::Conflict,
-                "des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours",
+                "des clés existent déjà pour ce compte (configurées sur un autre appareil) : appairez cet appareil ou utilisez votre phrase de secours",
             ));
         }
         if !response.status().is_success() {
@@ -1922,41 +2538,112 @@ impl RemoteStore for SupabaseRemote {
         Ok(())
     }
 
-    async fn update_passphrase_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+    async fn update_recovery_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+        self.patch_user_keys(
+            serde_json::json!({
+                "wrapped_key_recovery": record.wrapped_key_recovery,
+                "recovery_salt": record.recovery_salt,
+            }),
+            "mise à jour des clés de chiffrement",
+        )
+        .await
+    }
+
+    async fn clear_passphrase_wrap(&self) -> Result<(), DayaliError> {
+        self.patch_user_keys(
+            serde_json::json!({
+                "wrapped_key_passphrase": null,
+                "passphrase_salt": null,
+                "version": 2,
+            }),
+            "suppression de l'ancienne enveloppe phrase de passe",
+        )
+        .await
+    }
+
+    async fn create_pairing_session(&self, row: &PairingSessionRow) -> Result<(), DayaliError> {
         let (anon_key, access_token) = self.rest_headers();
         let response = self
             .client
-            .patch(format!(
-                "{}/rest/v1/user_keys?user_id=eq.{}",
-                self.base_url, self.user_id
-            ))
+            .post(format!("{}/rest/v1/pairing_sessions", self.base_url))
             .header("apikey", &anon_key)
             .header("Authorization", format!("Bearer {access_token}"))
-            .header("Prefer", "return=representation")
-            .json(&serde_json::json!({
-                "wrapped_key_passphrase": record.wrapped_key_passphrase,
-                "passphrase_salt": record.passphrase_salt,
-            }))
+            .json(row)
             .send()
             .await
-            .map_err(|error| map_reqwest_error(error, "mise à jour des clés de chiffrement"))?;
+            .map_err(|error| map_reqwest_error(error, "création de la session d'appairage"))?;
         if !response.status().is_success() {
             return Err(map_http_status(
                 response.status(),
-                "mise à jour des clés de chiffrement",
-            ));
-        }
-        let rows: Vec<UserKeysRow> = response
-            .json()
-            .await
-            .map_err(|error| map_reqwest_error(error, "mise à jour des clés de chiffrement"))?;
-        if rows.is_empty() {
-            return Err(DayaliError::new(
-                ErrorCode::NotFound,
-                "mise à jour des clés impossible : enregistrement introuvable",
+                "création de la session d'appairage",
             ));
         }
         Ok(())
+    }
+
+    async fn fetch_pairing_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<PairingSessionRow>, DayaliError> {
+        self.fetch_pairing_session_where(&format!("id=eq.{session_id}"))
+            .await
+    }
+
+    async fn fetch_pairing_session_by_code_hash(
+        &self,
+        code_hash: &str,
+    ) -> Result<Option<PairingSessionRow>, DayaliError> {
+        self.fetch_pairing_session_where(&format!("code_hash=eq.{code_hash}&order=created_at.desc"))
+            .await
+    }
+
+    async fn approve_pairing_session(
+        &self,
+        session_id: &str,
+        encrypted_payload: &str,
+        approver_public_key: &str,
+    ) -> Result<(), DayaliError> {
+        self.patch_pairing_session(
+            session_id,
+            "pending",
+            serde_json::json!({
+                "status": "approved",
+                "encrypted_payload": encrypted_payload,
+                "public_key": approver_public_key,
+            }),
+            "approbation de l'appairage",
+        )
+        .await
+    }
+
+    async fn record_pairing_failed_attempt(
+        &self,
+        session_id: &str,
+        attempts: i64,
+    ) -> Result<(), DayaliError> {
+        // Best effort : un échec d'incrément ne doit pas masquer le refus.
+        let _ = self
+            .patch_pairing_session(
+                session_id,
+                "pending",
+                serde_json::json!({ "attempts": (attempts + 1).min(10) }),
+                "compteur de tentatives d'appairage",
+            )
+            .await;
+        Ok(())
+    }
+
+    async fn claim_pairing_session(&self, session_id: &str) -> Result<(), DayaliError> {
+        self.patch_pairing_session(
+            session_id,
+            "approved",
+            serde_json::json!({
+                "status": "claimed",
+                "encrypted_payload": null,
+            }),
+            "récupération de l'appairage",
+        )
+        .await
     }
 }
 
@@ -1994,6 +2681,8 @@ mod tests {
     struct MockRemote {
         rows: Mutex<BTreeMap<String, RemoteReminderRow>>,
         key_record: Mutex<Option<KeyRecord>>,
+        pairing_sessions: Mutex<BTreeMap<String, PairingSessionRow>>,
+        clear_passphrase_fails: Mutex<bool>,
     }
 
     impl MockRemote {
@@ -2001,6 +2690,8 @@ mod tests {
             Self {
                 rows: Mutex::new(BTreeMap::new()),
                 key_record: Mutex::new(None),
+                pairing_sessions: Mutex::new(BTreeMap::new()),
+                clear_passphrase_fails: Mutex::new(false),
             }
         }
 
@@ -2061,17 +2752,122 @@ mod tests {
             Ok(())
         }
 
-        async fn update_passphrase_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
+        async fn update_recovery_wrap(&self, record: &KeyRecord) -> Result<(), DayaliError> {
             let mut slot = self.key_record.lock().unwrap();
             match slot.as_mut() {
                 Some(existing) => {
-                    existing.wrapped_key_passphrase = record.wrapped_key_passphrase.clone();
-                    existing.passphrase_salt = record.passphrase_salt.clone();
+                    existing.wrapped_key_recovery = record.wrapped_key_recovery.clone();
+                    existing.recovery_salt = record.recovery_salt.clone();
                     Ok(())
                 }
                 None => Err(DayaliError::new(
                     ErrorCode::NotFound,
                     "enregistrement introuvable",
+                )),
+            }
+        }
+
+        async fn clear_passphrase_wrap(&self) -> Result<(), DayaliError> {
+            if *self.clear_passphrase_fails.lock().unwrap() {
+                return Err(DayaliError::new(
+                    ErrorCode::Network,
+                    "réseau simulé en échec",
+                ));
+            }
+            let mut slot = self.key_record.lock().unwrap();
+            match slot.as_mut() {
+                Some(existing) => {
+                    existing.version = 2;
+                    existing.wrapped_key_passphrase = None;
+                    existing.passphrase_salt = None;
+                    Ok(())
+                }
+                None => Err(DayaliError::new(
+                    ErrorCode::NotFound,
+                    "enregistrement introuvable",
+                )),
+            }
+        }
+
+        async fn create_pairing_session(&self, row: &PairingSessionRow) -> Result<(), DayaliError> {
+            self.pairing_sessions
+                .lock()
+                .unwrap()
+                .insert(row.id.clone(), row.clone());
+            Ok(())
+        }
+
+        async fn fetch_pairing_session(
+            &self,
+            session_id: &str,
+        ) -> Result<Option<PairingSessionRow>, DayaliError> {
+            Ok(self
+                .pairing_sessions
+                .lock()
+                .unwrap()
+                .get(session_id)
+                .cloned())
+        }
+
+        async fn fetch_pairing_session_by_code_hash(
+            &self,
+            code_hash: &str,
+        ) -> Result<Option<PairingSessionRow>, DayaliError> {
+            Ok(self
+                .pairing_sessions
+                .lock()
+                .unwrap()
+                .values()
+                .find(|row| row.code_hash == code_hash)
+                .cloned())
+        }
+
+        async fn approve_pairing_session(
+            &self,
+            session_id: &str,
+            encrypted_payload: &str,
+            approver_public_key: &str,
+        ) -> Result<(), DayaliError> {
+            let mut sessions = self.pairing_sessions.lock().unwrap();
+            match sessions.get_mut(session_id) {
+                Some(row) if row.status == "pending" => {
+                    row.status = "approved".to_string();
+                    row.encrypted_payload = Some(encrypted_payload.to_string());
+                    row.public_key = approver_public_key.to_string();
+                    Ok(())
+                }
+                _ => Err(DayaliError::new(
+                    ErrorCode::Conflict,
+                    "session déjà traitée",
+                )),
+            }
+        }
+
+        async fn record_pairing_failed_attempt(
+            &self,
+            session_id: &str,
+            attempts: i64,
+        ) -> Result<(), DayaliError> {
+            let mut sessions = self.pairing_sessions.lock().unwrap();
+            if let Some(row) = sessions.get_mut(session_id) {
+                if row.status == "pending" {
+                    row.attempts = (attempts + 1).min(10);
+                }
+            }
+            Ok(())
+        }
+
+        async fn claim_pairing_session(&self, session_id: &str) -> Result<(), DayaliError> {
+            let mut sessions = self.pairing_sessions.lock().unwrap();
+            match sessions.get_mut(session_id) {
+                Some(row) if row.status == "approved" => {
+                    row.status = "claimed".to_string();
+                    row.encrypted_payload = None;
+                    Ok(())
+                }
+                _ => Err(DayaliError::new(
+                    ErrorCode::Conflict,
+                    "session déjà traitée",
                 )),
             }
         }
@@ -2997,68 +3793,258 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn key_setup_unlock_and_recovery_flow() {
+    async fn key_setup_recovery_and_regenerate_flow() {
         let remote = MockRemote::new();
-        assert_eq!(
-            encryption_state(&remote, false).await.unwrap(),
-            "not-configured"
-        );
-        // Déverrouiller avant configuration : erreur explicite, pas réseau.
-        let error = unlock_with_passphrase(&remote, "phrase").await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::Unauthorized);
-
-        let (key, phrase, _record) = setup_encryption(&remote, "phrase de passe éè")
+        assert_eq!(encryption_state_name(None, false), "not-configured");
+        // Récupérer avant configuration : erreur explicite.
+        let error = recover_with_phrase(&remote, "pas les bons mots")
             .await
-            .unwrap();
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+
+        // Premier appareil : génération automatique, enregistrement v2 sans
+        // enveloppe phrase de passe.
+        let (key, phrase, record) = setup_encryption(&remote).await.unwrap();
         assert_eq!(phrase.split_whitespace().count(), 12);
-        assert_eq!(encryption_state(&remote, false).await.unwrap(), "locked");
-        assert_eq!(encryption_state(&remote, true).await.unwrap(), "unlocked");
+        assert_eq!(record.version, 2);
+        assert!(!has_legacy_envelope(&record));
+        assert_eq!(
+            encryption_state_name(Some(&record), false),
+            "pairing-required"
+        );
+        assert_eq!(encryption_state_name(Some(&record), true), "ready");
         // Deuxième configuration refusée : ne jamais écraser les enveloppes.
-        let error = setup_encryption(&remote, "autre").await.unwrap_err();
+        let error = setup_encryption(&remote).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Conflict);
 
         let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
-        let error = unlock_with_passphrase(&remote, "mauvaise phrase")
+        // Mauvaise phrase de secours : erreur explicite dédiée.
+        let other = dayali_crypto::generate_recovery_phrase().unwrap();
+        let error = recover_with_phrase(&remote, &other.phrase)
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unauthorized);
         assert!(error.message.contains("incorrecte"));
-        let (unlocked, _record) = unlock_with_passphrase(&remote, "phrase de passe éè")
-            .await
-            .unwrap();
-        assert_eq!(
-            dayali_crypto::decrypt_text(&unlocked, &stored, aad::REMINDER_TITLE).unwrap(),
-            "Secret"
-        );
-
-        // Récupération par phrase de secours + nouvelle phrase de passe.
-        let error = unlock_with_recovery(&remote, "pas les bons mots", None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, ErrorCode::SchemaInvalid);
-        let (recovered, _record) = unlock_with_recovery(&remote, &phrase, Some("nouvelle phrase"))
-            .await
-            .unwrap();
+        let (recovered, _) = recover_with_phrase(&remote, &phrase).await.unwrap();
         assert_eq!(
             dayali_crypto::decrypt_text(&recovered, &stored, aad::REMINDER_TITLE).unwrap(),
             "Secret"
         );
-        assert!(unlock_with_passphrase(&remote, "phrase de passe éè")
-            .await
-            .is_err());
-        assert!(unlock_with_passphrase(&remote, "nouvelle phrase")
-            .await
-            .is_ok());
-        // L'enveloppe de secours survit au changement de phrase de passe.
-        assert!(unlock_with_recovery(&remote, &phrase, None).await.is_ok());
+
+        // Régénération : nouvelle phrase, ancienne invalide, même clé.
+        let (new_phrase, updated) = regenerate_recovery(&remote, &key).await.unwrap();
+        assert_ne!(new_phrase, phrase);
+        assert!(recover_with_phrase(&remote, &phrase).await.is_err());
+        let (recovered, _) = recover_with_phrase(&remote, &new_phrase).await.unwrap();
+        assert_eq!(
+            dayali_crypto::decrypt_text(&recovered, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+        assert_ne!(
+            key_record_fingerprint(&record),
+            key_record_fingerprint(&updated)
+        );
     }
-    // -- Clé mémorisée sur l'appareil (opt-in §12.11) ------------------------
+
+    /// Enregistrement legacy v1 construit comme l'ancien modèle.
+    fn legacy_remote() -> (MockRemote, DataKey, String) {
+        let remote = MockRemote::new();
+        let key = test_key();
+        let recovery = dayali_crypto::generate_recovery_phrase().unwrap();
+        let record = dayali_crypto::create_key_record(
+            &key,
+            "phrase de passe éè",
+            &recovery.entropy[..],
+            &dayali_crypto::KdfParams {
+                memory_kib: 8_192,
+                iterations: 1,
+                ..dayali_crypto::KdfParams::default()
+            },
+        )
+        .unwrap();
+        *remote.key_record.lock().unwrap() = Some(record);
+        (remote, key, recovery.phrase)
+    }
+
+    #[tokio::test]
+    async fn legacy_transition_clears_passphrase_envelope() {
+        let (remote, key, _phrase) = legacy_remote();
+        let record = remote.fetch_key_record().await.unwrap().unwrap();
+        assert!(has_legacy_envelope(&record));
+        assert_eq!(
+            encryption_state_name(Some(&record), false),
+            "legacy-transition"
+        );
+
+        let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
+        let error = transition_legacy(&remote, "mauvaise phrase")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unauthorized);
+        assert!(error.message.contains("incorrecte"));
+
+        let outcome = transition_legacy(&remote, "phrase de passe éè")
+            .await
+            .unwrap();
+        assert!(outcome.warning.is_none());
+        assert_eq!(outcome.record.version, 2);
+        assert!(!has_legacy_envelope(&outcome.record));
+        assert_eq!(
+            dayali_crypto::decrypt_text(&outcome.key, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+        // Le serveur ne porte plus l'enveloppe ; re-transition refusée.
+        let server = remote.fetch_key_record().await.unwrap().unwrap();
+        assert!(!has_legacy_envelope(&server));
+        assert_eq!(
+            transition_legacy(&remote, "phrase de passe éè")
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Conflict
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_transition_clear_failure_stays_ready_with_warning() {
+        let (remote, _key, _phrase) = legacy_remote();
+        *remote.clear_passphrase_fails.lock().unwrap() = true;
+        let outcome = transition_legacy(&remote, "phrase de passe éè")
+            .await
+            .unwrap();
+        // Prêt localement, avertissement clair, enveloppe toujours là :
+        // jamais d'enfermement, la transition pourra être réessayée.
+        assert!(outcome.warning.is_some());
+        assert!(has_legacy_envelope(&outcome.record));
+        *remote.clear_passphrase_fails.lock().unwrap() = false;
+        let retry = transition_legacy(&remote, "phrase de passe éè")
+            .await
+            .unwrap();
+        assert!(retry.warning.is_none());
+        assert!(!has_legacy_envelope(&retry.record));
+    }
+
+    #[tokio::test]
+    async fn pairing_flow_code_qr_approve_poll_claim() {
+        let remote = MockRemote::new();
+        let (key, _phrase, _record) = setup_encryption(&remote).await.unwrap();
+        let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
+
+        // Nouvel appareil : session créée, en attente.
+        let start = pairing_start(&remote, USER_ID, "Nouvel appareil", instant(T0))
+            .await
+            .unwrap();
+        assert_eq!(start.code.len(), 9);
+        assert!(start.qr_payload.starts_with("dayali-pair:v1:"));
+        let poll = pairing_poll(
+            &remote,
+            &start.secret,
+            &start.session_id,
+            USER_ID,
+            instant(T0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(poll.state, "pending");
+
+        // Approbateur : recherche par code saisi en minuscules avec tiret,
+        // puis par chaîne QR collée — même session, même empreinte.
+        let by_code = pairing_lookup(&remote, &start.code.to_lowercase(), instant(T0))
+            .await
+            .unwrap();
+        assert_eq!(by_code.id, start.session_id);
+        assert_eq!(by_code.device_label.as_deref(), Some("Nouvel appareil"));
+        let by_qr = pairing_lookup(&remote, &start.qr_payload, instant(T0))
+            .await
+            .unwrap();
+        assert_eq!(by_qr.id, start.session_id);
+        assert_eq!(
+            pairing_crypto::fingerprint(&by_qr.public_key).unwrap(),
+            start.fingerprint
+        );
+
+        // Approbation, puis récupération par le nouvel appareil : même clé.
+        pairing_approve(&remote, &key, &start.session_id, USER_ID, instant(T0))
+            .await
+            .unwrap();
+        // Deuxième approbation refusée.
+        assert_eq!(
+            pairing_approve(&remote, &key, &start.session_id, USER_ID, instant(T0))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Conflict
+        );
+        let poll = pairing_poll(
+            &remote,
+            &start.secret,
+            &start.session_id,
+            USER_ID,
+            instant(T0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(poll.state, "approved");
+        let received = poll.key.unwrap();
+        assert_eq!(
+            dayali_crypto::decrypt_text(&received, &stored, aad::REMINDER_TITLE).unwrap(),
+            "Secret"
+        );
+        pairing_claim(&remote, &start.session_id).await.unwrap();
+        let poll = pairing_poll(
+            &remote,
+            &start.secret,
+            &start.session_id,
+            USER_ID,
+            instant(T0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(poll.state, "claimed");
+    }
+
+    #[tokio::test]
+    async fn pairing_expired_and_unknown_code_are_refused() {
+        let remote = MockRemote::new();
+        let (key, _phrase, _record) = setup_encryption(&remote).await.unwrap();
+        let start = pairing_start(&remote, USER_ID, "Nouvel appareil", instant(T0))
+            .await
+            .unwrap();
+        let later = instant(T0) + chrono::Duration::minutes(PAIRING_TTL_MINUTES + 1);
+        let poll = pairing_poll(&remote, &start.secret, &start.session_id, USER_ID, later)
+            .await
+            .unwrap();
+        assert_eq!(poll.state, "expired");
+        assert!(pairing_lookup(&remote, &start.code, later).await.is_err());
+        assert!(
+            pairing_approve(&remote, &key, &start.session_id, USER_ID, later)
+                .await
+                .is_err()
+        );
+        // Code inconnu ou illisible : erreurs explicites distinctes.
+        assert_eq!(
+            pairing_lookup(&remote, "ZZZZ-ZZZZ", instant(T0))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            pairing_lookup(&remote, "pas un code", instant(T0))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::SchemaInvalid
+        );
+    }
+
+    // -- Clé sur l'appareil (trousseau) -------------------------------------
 
     fn test_record() -> KeyRecord {
         KeyRecord {
-            version: 1,
-            wrapped_key_passphrase: "e1.enveloppe-phrase".to_string(),
-            passphrase_salt: "sel-phrase".to_string(),
+            version: 2,
+            wrapped_key_passphrase: None,
+            passphrase_salt: None,
             wrapped_key_recovery: "e1.enveloppe-secours".to_string(),
             recovery_salt: "sel-secours".to_string(),
             kdf_params: dayali_crypto::KdfParams::default(),
@@ -3071,14 +4057,11 @@ mod tests {
         let key = test_key();
         let record = test_record();
         let stored = dayali_crypto::encrypt_text(&key, "Secret", aad::REMINDER_TITLE).unwrap();
-
-        // Opt-in décoché : rien n'est stocké.
-        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, false).unwrap();
-        assert!(!store.contains(VAULT_ID, USER_ID));
         assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
 
-        // Opt-in coché : restauration de la même clé + empreinte.
-        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+        // Stockage toujours (plus d'opt-in) : restauration de la même clé
+        // + empreinte.
+        store_device_key(&store, VAULT_ID, USER_ID, &key, &record).unwrap();
         let restored = store.load(VAULT_ID, USER_ID).unwrap().unwrap();
         assert_eq!(
             restored.key_record_fingerprint,
@@ -3094,12 +4077,7 @@ mod tests {
         assert!(store.load(OTHER_ID, USER_ID).unwrap().is_none());
         assert!(store.contains(VAULT_ID, USER_ID));
 
-        // Déverrouillage manuel case décochée : entrée supprimée.
-        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, false).unwrap();
-        assert!(!store.contains(VAULT_ID, USER_ID));
-
-        // Suppression explicite idempotente (verrouillage/déliaison).
-        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+        // Suppression explicite idempotente (retrait/déliaison).
         store.delete(VAULT_ID, USER_ID).unwrap();
         store.delete(VAULT_ID, USER_ID).unwrap();
         assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
@@ -3110,7 +4088,7 @@ mod tests {
         let store = InMemoryDeviceKeyStore::new();
         let key = test_key();
         let record = test_record();
-        remember_or_forget(&store, VAULT_ID, USER_ID, &key, &record, true).unwrap();
+        store_device_key(&store, VAULT_ID, USER_ID, &key, &record).unwrap();
 
         // Charge utile illisible : refusée et supprimée.
         store.insert_raw(VAULT_ID, USER_ID, "pas du json".to_string());
@@ -3119,8 +4097,7 @@ mod tests {
 
         // Charge utile valide mais pour un autre couple : refusée.
         let foreign =
-            encode_remembered_key(OTHER_ID, USER_ID, &key, &key_record_fingerprint(&record))
-                .unwrap();
+            encode_device_key(OTHER_ID, USER_ID, &key, &key_record_fingerprint(&record)).unwrap();
         store.insert_raw(VAULT_ID, USER_ID, foreign);
         assert!(store.load(VAULT_ID, USER_ID).unwrap().is_none());
         assert!(!store.contains(VAULT_ID, USER_ID));
@@ -3130,11 +4107,20 @@ mod tests {
     fn key_record_fingerprint_changes_with_envelopes() {
         let record = test_record();
         let mut changed = record.clone();
-        changed.wrapped_key_passphrase = "e1.autre-enveloppe".to_string();
-        changed.passphrase_salt = "autre-sel".to_string();
+        changed.wrapped_key_recovery = "e1.autre-enveloppe".to_string();
+        changed.recovery_salt = "autre-sel".to_string();
         assert_ne!(
             key_record_fingerprint(&record),
             key_record_fingerprint(&changed)
+        );
+        // Le passage v1 -> v2 (transition) change aussi l'empreinte.
+        let mut legacy = record.clone();
+        legacy.version = 1;
+        legacy.wrapped_key_passphrase = Some("e1.enveloppe-phrase".to_string());
+        legacy.passphrase_salt = Some("sel-phrase".to_string());
+        assert_ne!(
+            key_record_fingerprint(&record),
+            key_record_fingerprint(&legacy)
         );
         assert_eq!(
             key_record_fingerprint(&record),

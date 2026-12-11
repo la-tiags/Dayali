@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
-import type { SyncEncryptionState, SyncReport, SyncStatus } from "../../lib/contracts/types";
+import type {
+  SyncEncryptionStatus,
+  SyncPairingLookup,
+  SyncPairingStart,
+  SyncReport,
+  SyncStatus,
+} from "../../lib/contracts/types";
 import { getIpc } from "../../lib/ipc";
 import styles from "./SyncPanel.module.css";
 
@@ -14,6 +20,12 @@ function formatSyncedAt(iso: string | null): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "jamais synchronisée";
   return `synchronisée le ${date.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
+}
+
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 
 function reportSummary(report: SyncReport): string {
@@ -29,42 +41,6 @@ function reportSummary(report: SyncReport): string {
 }
 
 /**
- * Case opt-in « Rester déverrouillé sur cet appareil » (décochée par
- * défaut, §12.11) : la clé de données va dans le trousseau système de
- * cette machine, liée au couple vault + compte. L'avertissement est en
- * mots simples ; Verrouiller, délier, changer de vault ou de compte
- * suppriment l'entrée.
- */
-function RememberDeviceCheckbox({
-  checked,
-  onChange,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled: boolean;
-}) {
-  return (
-    <label className={styles.checkboxLine}>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span>
-        <strong>Rester déverrouillé sur cet appareil</strong>
-        <span className={styles.rememberWarning}>
-          Toute personne ayant accès à cet appareil déverrouillé pourra lire vos données
-          synchronisées, sans phrase de passe. À ne cocher que sur un appareil personnel protégé. «
-          Verrouiller le chiffrement » supprime cette clé de l'appareil.
-        </span>
-      </span>
-    </label>
-  );
-}
-
-/**
  * Synchronisation DayaliCompagnon (Supabase, opt-in).
  *
  * La liaison est liée au vault ; la session vit dans le trousseau du système
@@ -73,18 +49,25 @@ function RememberDeviceCheckbox({
  * et le mot de passe sont à saisir de nouveau). Le mot de passe n'est jamais
  * conservé : il est effacé du formulaire dès la liaison réussie.
  *
- * Les titres sont chiffrés de bout en bout (E2E, §12 du doc DayaliCompagnon) :
- * par défaut la clé vit en mémoire seule, déverrouillée par phrase de passe
- * (ou phrase de secours) à chaque lancement. L'opt-in « Rester déverrouillé
- * sur cet appareil » (§12.11) la mémorise dans le trousseau système.
- * Verrouillé ou non configuré, la synchronisation du contenu est refusée —
- * aucun envoi en clair, jamais.
+ * Chiffrement de bout en bout, nouveau modèle de clés (2026-12-11) : plus
+ * de phrase de passe. La clé de données est créée automatiquement sur le
+ * premier appareil et stockée uniquement sur chaque appareil (trousseau,
+ * lié au couple vault + compte). Un nouvel appareil est appairé par code
+ * court / QR approuvé depuis un appareil déverrouillé ; la phrase de
+ * secours (12 mots) est le seul filet côté serveur. Les anciens comptes
+ * passent par une transition expliquée, une seule fois. Sans clé sur cet
+ * appareil, la synchronisation du contenu est refusée — aucun envoi en
+ * clair, jamais.
  */
 export function SyncPanel() {
   const urlId = useId();
   const keyId = useId();
   const emailId = useId();
   const passwordId = useId();
+  const recoveryPhraseId = useId();
+  const legacyPassphraseId = useId();
+  const approveCodeId = useId();
+  const qrPayloadId = useId();
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [loadError, setLoadError] = useState("");
   const [supabaseUrl, setSupabaseUrl] = useState("");
@@ -94,62 +77,75 @@ export function SyncPanel() {
   const [linking, setLinking] = useState(false);
   const [formError, setFormError] = useState("");
   const [syncing, setSyncing] = useState(false);
-  const setupPassphraseId = useId();
-  const setupConfirmId = useId();
-  const unlockPassphraseId = useId();
-  const recoveryPhraseId = useId();
-  const recoveryNewPassphraseId = useId();
-  const [encryptionState, setEncryptionState] = useState<SyncEncryptionState | null>(null);
+  const [encryption, setEncryption] = useState<SyncEncryptionStatus | null>(null);
   const [encryptionError, setEncryptionError] = useState("");
   const [encryptionBusy, setEncryptionBusy] = useState(false);
-  const [setupPassphrase, setSetupPassphrase] = useState("");
-  const [setupConfirm, setSetupConfirm] = useState("");
-  const [unlockPassphrase, setUnlockPassphrase] = useState("");
+  const [notice, setNotice] = useState("");
+  // Phrase de secours affichée une seule fois (activation ou régénération).
+  const [shownRecoveryPhrase, setShownRecoveryPhrase] = useState<string | null>(null);
+  const [recoverySaved, setRecoverySaved] = useState(false);
+  // Appairage de cet appareil (nouvel appareil).
+  const [pairing, setPairing] = useState<SyncPairingStart | null>(null);
+  const [pairingExpired, setPairingExpired] = useState(false);
+  // Approbation d'un autre appareil depuis celui-ci.
+  const [showApprove, setShowApprove] = useState(false);
+  const [approveInput, setApproveInput] = useState("");
+  const [approveLookup, setApproveLookup] = useState<SyncPairingLookup | null>(null);
+  // Récupération par phrase de secours.
   const [showRecoveryForm, setShowRecoveryForm] = useState(false);
   const [recoveryInput, setRecoveryInput] = useState("");
-  const [recoveryNewPassphrase, setRecoveryNewPassphrase] = useState("");
-  const [rememberOnDevice, setRememberOnDevice] = useState(false);
-  // Phrase de secours affichée une seule fois après configuration initiale.
-  const [setupRecoveryPhrase, setSetupRecoveryPhrase] = useState<string | null>(null);
-  const [recoverySaved, setRecoverySaved] = useState(false);
+  const [justRecovered, setJustRecovered] = useState(false);
+  // Transition legacy (ancienne phrase de passe, une dernière fois).
+  const [legacyPassphrase, setLegacyPassphrase] = useState("");
+  // Confirmations explicites avant actions lourdes.
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  // Verrouillage de confidentialité : mémoire effacée, clé toujours sur
+  // l'appareil ; le prochain statut la restaure sans secret.
+  const [lockedPrivacy, setLockedPrivacy] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [actionError, setActionError] = useState("");
   const [report, setReport] = useState<SyncReport | null>(null);
+  const pairingRef = useRef<SyncPairingStart | null>(null);
+  pairingRef.current = pairing;
 
   const load = useCallback(async () => {
     try {
       const next = await getIpc().syncStatus();
       setStatus(next);
       setLoadError("");
-      // Reconnexion sur une autre machine : l'URL est connue, la clé anon et
-      // le mot de passe sont à saisir de nouveau.
+      setLockedPrivacy(false);
       if (next.linked && next.supabaseHost) {
         setSupabaseUrl(`https://${next.supabaseHost}`);
       }
       if (next.linked && next.sessionPresent) {
         try {
-          // Toujours vérifier : une clé mémorisée périmée (phrase changée
-          // sur un autre appareil, clés recréées) est invalidée côté Rust
-          // au lieu de rester « déverrouillée » en silence.
-          const encryption = await getIpc().syncEncryptionStatus();
-          setEncryptionState(encryption.state);
+          // Toujours vérifier : une clé d'appareil incohérente avec les
+          // enveloppes serveur (clés recréées, secours régénéré ailleurs)
+          // est invalidée côté Rust au lieu de rester « prête » en silence.
+          const state = await getIpc().syncEncryptionStatus();
+          setEncryption(state);
           setEncryptionError("");
-          if (encryption.state !== "unlocked") {
-            setStatus({ ...next, encryptionUnlocked: false, encryptionRemembered: false });
+          if (state.state !== "ready") {
+            setStatus({ ...next, encryptionUnlocked: false, encryptionOnDevice: false });
           }
         } catch (reason) {
           if (next.encryptionUnlocked) {
-            // Hors ligne avec clé mémorisée : l'état local reste
-            // déverrouillé, la synchronisation échouera explicitement.
-            setEncryptionState("unlocked");
+            // Hors ligne avec clé sur l'appareil : l'état local reste prêt,
+            // la synchronisation échouera explicitement.
+            setEncryption({
+              state: "ready",
+              legacyPassphraseEnvelope: false,
+              warning: null,
+            });
             setEncryptionError("");
           } else {
-            setEncryptionState(null);
+            setEncryption(null);
             setEncryptionError(messageOf(reason, "Impossible de lire l'état du chiffrement."));
           }
         }
       } else {
-        setEncryptionState(null);
+        setEncryption(null);
       }
     } catch (reason) {
       setStatus(null);
@@ -160,6 +156,39 @@ export function SyncPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Attente d'approbation : interrogation régulière de la session
+  // d'appairage. Approuvée = clé reçue et stockée côté Rust ; on recharge.
+  useEffect(() => {
+    if (!pairing || pairingExpired) return;
+    let cancelled = false;
+    const poll = async () => {
+      const current = pairingRef.current;
+      if (!current) return;
+      try {
+        const result = await getIpc().syncPairingPoll(current.sessionId);
+        if (cancelled) return;
+        if (result.state === "approved" || result.state === "claimed") {
+          setPairing(null);
+          setNotice("Appareil appairé : la clé de chiffrement est maintenant sur cet appareil.");
+          await load();
+        } else if (result.state === "expired") {
+          setPairingExpired(true);
+        }
+      } catch (reason) {
+        if (!cancelled) {
+          setEncryptionError(messageOf(reason, "L'appairage a échoué."));
+          setPairing(null);
+        }
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [pairing, pairingExpired, load]);
 
   const canLink =
     supabaseUrl.trim() !== "" &&
@@ -181,7 +210,6 @@ export function SyncPanel() {
         password,
       });
       setStatus(next);
-      // Le mot de passe et la clé ne restent pas dans le formulaire.
       setAnonKey("");
       setPassword("");
       setReport(null);
@@ -214,9 +242,10 @@ export function SyncPanel() {
       const next = await getIpc().syncUnlink();
       setStatus(next);
       setReport(null);
-      setEncryptionState(null);
-      setRememberOnDevice(false);
-      setSetupRecoveryPhrase(null);
+      setEncryption(null);
+      setPairing(null);
+      setShownRecoveryPhrase(null);
+      setLockedPrivacy(false);
     } catch (reason) {
       setActionError(messageOf(reason, "La déliaison a échoué."));
     } finally {
@@ -224,103 +253,118 @@ export function SyncPanel() {
     }
   };
 
-  const setupEncryption = async () => {
-    if (setupPassphrase.length < 10) {
-      setEncryptionError("Phrase de passe trop courte : 10 caractères minimum.");
-      return;
-    }
-    if (setupPassphrase !== setupConfirm) {
-      setEncryptionError("Les deux phrases de passe ne correspondent pas.");
-      return;
-    }
+  /** Exécute une action de chiffrement avec busy/erreur uniformes. */
+  const runEncryption = async (action: () => Promise<void>, fallback: string) => {
     setEncryptionBusy(true);
     setEncryptionError("");
+    setNotice("");
     try {
-      const setup = await getIpc().syncSetupEncryption(setupPassphrase, rememberOnDevice);
-      setSetupPassphrase("");
-      setSetupConfirm("");
+      await action();
+    } catch (reason) {
+      setEncryptionError(messageOf(reason, fallback));
+    } finally {
+      setEncryptionBusy(false);
+    }
+  };
+
+  const setupEncryption = () =>
+    runEncryption(async () => {
+      const setup = await getIpc().syncSetupEncryption();
       setRecoverySaved(false);
-      setSetupRecoveryPhrase(setup.recoveryPhrase);
-      setEncryptionState("unlocked");
-      setStatus((current) =>
-        current
-          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
-          : current,
-      );
-      setRememberOnDevice(false);
-    } catch (reason) {
-      setEncryptionError(messageOf(reason, "La configuration du chiffrement a échoué."));
-    } finally {
-      setEncryptionBusy(false);
-    }
-  };
+      setShownRecoveryPhrase(setup.recoveryPhrase);
+      await load();
+    }, "L'activation du chiffrement a échoué.");
 
-  const unlock = async () => {
-    setEncryptionBusy(true);
-    setEncryptionError("");
-    try {
-      const next = await getIpc().syncUnlock(unlockPassphrase, rememberOnDevice);
-      setUnlockPassphrase("");
-      setEncryptionState(next.state);
-      setStatus((current) =>
-        current
-          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
-          : current,
-      );
-      setRememberOnDevice(false);
-    } catch (reason) {
-      setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
-    } finally {
-      setEncryptionBusy(false);
-    }
-  };
+  const startPairing = () =>
+    runEncryption(async () => {
+      const start = await getIpc().syncPairingStart();
+      setPairingExpired(false);
+      setPairing(start);
+    }, "La création de la session d'appairage a échoué.");
 
-  const unlockRecovery = async () => {
-    if (recoveryNewPassphrase !== "" && recoveryNewPassphrase.length < 10) {
-      setEncryptionError("Phrase de passe trop courte : 10 caractères minimum.");
-      return;
-    }
-    setEncryptionBusy(true);
-    setEncryptionError("");
-    try {
-      const next = await getIpc().syncUnlockRecovery(
-        recoveryInput,
-        recoveryNewPassphrase === "" ? undefined : recoveryNewPassphrase,
-        rememberOnDevice,
+  const lookupPairing = () =>
+    runEncryption(async () => {
+      const lookup = await getIpc().syncPairingLookup(approveInput);
+      setApproveLookup(lookup);
+    }, "Session d'appairage introuvable.");
+
+  const approvePairing = () =>
+    runEncryption(async () => {
+      if (!approveLookup) return;
+      const next = await getIpc().syncPairingApprove(approveLookup.sessionId);
+      setEncryption(next);
+      setApproveLookup(null);
+      setApproveInput("");
+      setShowApprove(false);
+      setNotice(
+        "Appairage approuvé : l'autre appareil reçoit la clé de chiffrement. Vérifiez qu'il l'a bien reçue avant de fermer cet écran.",
       );
+    }, "L'approbation de l'appairage a échoué.");
+
+  const recoverWithPhrase = () =>
+    runEncryption(async () => {
+      const next = await getIpc().syncRecoverWithPhrase(recoveryInput);
       setRecoveryInput("");
-      setRecoveryNewPassphrase("");
       setShowRecoveryForm(false);
-      setEncryptionState(next.state);
-      setStatus((current) =>
-        current
-          ? { ...current, encryptionUnlocked: true, encryptionRemembered: rememberOnDevice }
-          : current,
-      );
-      setRememberOnDevice(false);
-    } catch (reason) {
-      setEncryptionError(messageOf(reason, "Le déverrouillage a échoué."));
-    } finally {
-      setEncryptionBusy(false);
-    }
-  };
+      setEncryption(next);
+      setJustRecovered(true);
+      setNotice("Clé récupérée et stockée sur cet appareil.");
+      await load();
+    }, "La récupération a échoué.");
 
-  const lock = async () => {
-    setEncryptionBusy(true);
-    setEncryptionError("");
-    try {
+  const regenerateRecovery = () =>
+    runEncryption(async () => {
+      const setup = await getIpc().syncRegenerateRecovery();
+      setConfirmRegenerate(false);
+      setJustRecovered(false);
+      setRecoverySaved(false);
+      setShownRecoveryPhrase(setup.recoveryPhrase);
+      await load();
+    }, "La régénération de la phrase de secours a échoué.");
+
+  const transitionLegacy = () =>
+    runEncryption(async () => {
+      const next = await getIpc().syncTransitionLegacy(legacyPassphrase);
+      setLegacyPassphrase("");
+      setEncryption(next);
+      if (!next.warning) {
+        setNotice(
+          "Transition terminée : plus de phrase de passe, la clé vit sur vos appareils et la phrase de secours reste le filet.",
+        );
+      }
+      await load();
+      // load() relit l'état serveur ; l'avertissement de transition doit
+      // rester visible même si l'état relu n'en porte pas.
+      if (next.warning) setEncryption(next);
+    }, "La transition a échoué.");
+
+  const lock = () =>
+    runEncryption(async () => {
       const next = await getIpc().syncLock();
       setStatus(next);
-      setEncryptionState("locked");
-      setRememberOnDevice(false);
+      setLockedPrivacy(true);
       setReport(null);
-    } catch (reason) {
-      setEncryptionError(messageOf(reason, "Le verrouillage a échoué."));
-      // La mémoire est effacée même si la suppression au trousseau a
-      // échoué : recharger l'état réel plutôt que rester « déverrouillé ».
+    }, "Le verrouillage a échoué.");
+
+  const removeDevice = () =>
+    runEncryption(async () => {
+      const next = await getIpc().syncRemoveDevice();
+      setStatus(next);
+      setConfirmRemove(false);
+      setLockedPrivacy(false);
+      setNotice(
+        "Appareil retiré : la clé a été supprimée de cette machine. Il faudra le réappairer ou utiliser la phrase de secours pour resynchroniser.",
+      );
       await load();
-    } finally {
-      setEncryptionBusy(false);
+    }, "Le retrait de l'appareil a échoué.");
+
+  const copyQrPayload = async () => {
+    if (!pairing) return;
+    try {
+      await navigator.clipboard.writeText(pairing.qrPayload);
+      setNotice("Chaîne QR copiée.");
+    } catch {
+      setEncryptionError("Copie impossible : sélectionnez la chaîne QR et copiez-la à la main.");
     }
   };
 
@@ -348,6 +392,94 @@ export function SyncPanel() {
   }
 
   const needsReconnect = status.linked && !status.sessionPresent;
+  const encryptionState = encryption?.state ?? null;
+  const ready = encryptionState === "ready" && !lockedPrivacy;
+
+  const recoveryForm = (
+    <form
+      className={styles.form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void recoverWithPhrase();
+      }}
+    >
+      <p className={styles.muted}>
+        Saisissez vos 12 mots de secours, dans l'ordre. La clé sera stockée sur cet appareil ; vous
+        pourrez ensuite régénérer une nouvelle phrase de secours.
+      </p>
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor={recoveryPhraseId}>
+          Phrase de secours (12 mots)
+        </label>
+        <input
+          id={recoveryPhraseId}
+          className={styles.input}
+          type="text"
+          autoComplete="off"
+          value={recoveryInput}
+          onChange={(event) => setRecoveryInput(event.target.value)}
+        />
+      </div>
+      <div className={styles.formActions}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setEncryptionError("");
+            setShowRecoveryForm(false);
+          }}
+        >
+          Retour
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={encryptionBusy || recoveryInput.trim() === ""}
+        >
+          {encryptionBusy ? "Récupération…" : "Récupérer la clé"}
+        </Button>
+      </div>
+    </form>
+  );
+
+  const legacyForm = (
+    <form
+      className={styles.form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void transitionLegacy();
+      }}
+    >
+      <p className={styles.muted}>
+        Votre compte utilise encore l'ancien modèle : une phrase de passe verrouille la clé côté
+        serveur. Saisissez-la <strong>une dernière fois</strong> : la clé sera stockée sur cet
+        appareil, l'ancienne enveloppe phrase de passe sera supprimée du serveur, et vous n'aurez
+        plus jamais à la taper. La phrase de secours (12 mots) reste le filet si vous perdez tous
+        vos appareils.
+      </p>
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor={legacyPassphraseId}>
+          Ancienne phrase de passe de chiffrement
+        </label>
+        <input
+          id={legacyPassphraseId}
+          className={styles.input}
+          type="password"
+          autoComplete="current-password"
+          value={legacyPassphrase}
+          onChange={(event) => setLegacyPassphrase(event.target.value)}
+        />
+      </div>
+      <div className={styles.formActions}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={encryptionBusy || legacyPassphrase === ""}
+        >
+          {encryptionBusy ? "Transition…" : "Faire la transition"}
+        </Button>
+      </div>
+    </form>
+  );
 
   return (
     <div className={styles.panel}>
@@ -376,17 +508,27 @@ export function SyncPanel() {
               {encryptionError}
             </p>
           )}
+          {encryption?.warning && (
+            <p className={styles.warning} role="alert">
+              {encryption.warning}
+            </p>
+          )}
+          {notice && (
+            <p className={styles.muted} role="status">
+              {notice}
+            </p>
+          )}
 
-          {setupRecoveryPhrase && (
+          {shownRecoveryPhrase && (
             <div className={styles.form}>
               <p className={styles.label}>Votre phrase de secours</p>
               <p className={styles.muted}>
-                Ces 12 mots sont le seul moyen de retrouver vos données si vous oubliez votre phrase
-                de passe. Ils ne seront <strong>plus jamais affichés</strong>. Notez-les sur papier,
-                dans l'ordre, et gardez-les en lieu sûr. Ne les partagez avec personne : quiconque
-                les possède peut déchiffrer vos données.
+                Ces 12 mots sont le seul moyen de retrouver vos données si vous perdez tous vos
+                appareils. Ils ne seront <strong>plus jamais affichés</strong>. Notez-les sur
+                papier, dans l'ordre, et gardez-les en lieu sûr. Ne les partagez avec personne :
+                quiconque les possède peut déchiffrer vos données.
               </p>
-              <p className={styles.recoveryPhrase}>{setupRecoveryPhrase}</p>
+              <p className={styles.recoveryPhrase}>{shownRecoveryPhrase}</p>
               <label className={styles.checkboxLine}>
                 <input
                   type="checkbox"
@@ -402,7 +544,7 @@ export function SyncPanel() {
                 <Button
                   variant="primary"
                   disabled={!recoverySaved}
-                  onClick={() => setSetupRecoveryPhrase(null)}
+                  onClick={() => setShownRecoveryPhrase(null)}
                 >
                   Continuer
                 </Button>
@@ -410,101 +552,126 @@ export function SyncPanel() {
             </div>
           )}
 
-          {!setupRecoveryPhrase && encryptionState === "not-configured" && (
-            <form
-              className={styles.form}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void setupEncryption();
-              }}
-            >
+          {!shownRecoveryPhrase && encryptionState === "not-configured" && (
+            <div className={styles.form}>
               <p className={styles.muted}>
-                Vos rappels sont chiffrés de bout en bout avec une clé propre à votre compte,
-                générée sur cet appareil. Votre phrase de passe la verrouille : elle ne quitte
-                jamais votre appareil, et sans elle (ni la phrase de secours de l'étape suivante),
-                personne — pas même l'opérateur du service — ne peut lire vos données. Tant que le
-                chiffrement n'est pas activé, aucune synchronisation n'a lieu.
+                Vos rappels sont chiffrés de bout en bout avec une clé propre à votre compte, créée
+                automatiquement sur cet appareil — sans phrase de passe à retenir. La clé reste sur
+                vos appareils : le serveur ne voit que du chiffré. Pour ajouter un appareil, vous
+                l'appairerez depuis celui-ci ; la phrase de secours de l'étape suivante est le filet
+                si vous perdez tous vos appareils. Tant que le chiffrement n'est pas activé, aucune
+                synchronisation n'a lieu.
               </p>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={setupPassphraseId}>
-                  Phrase de passe de chiffrement
-                </label>
-                <input
-                  id={setupPassphraseId}
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={10}
-                  value={setupPassphrase}
-                  onChange={(event) => setSetupPassphrase(event.target.value)}
-                />
-                <p className={styles.hint}>
-                  10 caractères minimum. Différente du mot de passe du compte : c'est elle qui
-                  protège vos données.
-                </p>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={setupConfirmId}>
-                  Confirmez la phrase de passe
-                </label>
-                <input
-                  id={setupConfirmId}
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={10}
-                  value={setupConfirm}
-                  onChange={(event) => setSetupConfirm(event.target.value)}
-                />
-              </div>
-              <RememberDeviceCheckbox
-                checked={rememberOnDevice}
-                onChange={setRememberOnDevice}
-                disabled={encryptionBusy}
-              />
+              <p className={styles.warning}>
+                Toute personne ayant accès à cet appareil déverrouillé pourra lire vos données
+                synchronisées. Ne l'activez que sur un appareil personnel protégé.
+              </p>
               <div className={styles.formActions}>
                 <Button
-                  type="submit"
                   variant="primary"
-                  disabled={encryptionBusy || setupPassphrase === "" || setupConfirm === ""}
+                  disabled={encryptionBusy}
+                  onClick={() => void setupEncryption()}
                 >
                   {encryptionBusy ? "Activation…" : "Activer le chiffrement"}
                 </Button>
               </div>
-            </form>
+            </div>
           )}
 
-          {!setupRecoveryPhrase && encryptionState === "locked" && !showRecoveryForm && (
-            <form
-              className={styles.form}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void unlock();
-              }}
-            >
+          {!shownRecoveryPhrase && encryptionState === "pairing-required" && !showRecoveryForm && (
+            <div className={styles.form}>
               <p className={styles.muted}>
-                Chiffrement verrouillé : déverrouillez pour synchroniser. Sans la case ci-dessous,
-                la clé reste en mémoire seule et sera redemandée à chaque lancement de
-                l'application.
+                Des clés existent déjà pour ce compte, mais pas sur cet appareil. Appairez-le depuis
+                un appareil déjà déverrouillé (téléphone ou autre ordinateur), ou récupérez la clé
+                avec votre phrase de secours.
               </p>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={unlockPassphraseId}>
-                  Phrase de passe de chiffrement
-                </label>
-                <input
-                  id={unlockPassphraseId}
-                  className={styles.input}
-                  type="password"
-                  autoComplete="current-password"
-                  value={unlockPassphrase}
-                  onChange={(event) => setUnlockPassphrase(event.target.value)}
-                />
-              </div>
-              <RememberDeviceCheckbox
-                checked={rememberOnDevice}
-                onChange={setRememberOnDevice}
-                disabled={encryptionBusy}
-              />
+              {pairing && !pairingExpired && (
+                <>
+                  <p className={styles.muted} role="status">
+                    En attente d'approbation… Sur votre appareil déjà déverrouillé, ouvrez Réglages
+                    → Synchronisation → « Ajouter un appareil » et saisissez ce code, avant{" "}
+                    {formatTime(pairing.expiresAt)} :
+                  </p>
+                  <p className={styles.recoveryPhrase}>{pairing.code}</p>
+                  <p className={styles.muted}>
+                    Empreinte à vérifier des deux côtés : <strong>{pairing.fingerprint}</strong>
+                  </p>
+                  <div className={styles.field}>
+                    <label className={styles.label} htmlFor={qrPayloadId}>
+                      Chaîne QR (à coller sur l'autre appareil si le code ne suffit pas)
+                    </label>
+                    <input
+                      id={qrPayloadId}
+                      className={styles.input}
+                      type="text"
+                      readOnly
+                      value={pairing.qrPayload}
+                      onFocus={(event) => event.target.select()}
+                    />
+                  </div>
+                  <div className={styles.formActions}>
+                    <Button variant="secondary" onClick={() => void copyQrPayload()}>
+                      Copier la chaîne QR
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setPairing(null);
+                        setPairingExpired(false);
+                      }}
+                    >
+                      Annuler l'appairage
+                    </Button>
+                  </div>
+                </>
+              )}
+              {pairing && pairingExpired && (
+                <>
+                  <p className={styles.warning} role="alert">
+                    Ce code d'appairage a expiré. Générez-en un nouveau.
+                  </p>
+                  <div className={styles.formActions}>
+                    <Button
+                      variant="primary"
+                      disabled={encryptionBusy}
+                      onClick={() => void startPairing()}
+                    >
+                      Générer un nouveau code
+                    </Button>
+                  </div>
+                </>
+              )}
+              {!pairing && (
+                <div className={styles.formActions}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setEncryptionError("");
+                      setShowRecoveryForm(true);
+                    }}
+                  >
+                    Utiliser la phrase de secours
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={encryptionBusy}
+                    onClick={() => void startPairing()}
+                  >
+                    {encryptionBusy ? "Création du code…" : "Appairer cet appareil"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!shownRecoveryPhrase &&
+            encryptionState === "pairing-required" &&
+            showRecoveryForm &&
+            recoveryForm}
+
+          {!shownRecoveryPhrase && encryptionState === "legacy-transition" && !showRecoveryForm && (
+            <>
+              {legacyForm}
               <div className={styles.formActions}>
                 <Button
                   variant="secondary"
@@ -513,118 +680,254 @@ export function SyncPanel() {
                     setShowRecoveryForm(true);
                   }}
                 >
-                  Phrase de passe oubliée ?
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={encryptionBusy || unlockPassphrase === ""}
-                >
-                  {encryptionBusy ? "Déverrouillage…" : "Déverrouiller"}
+                  Phrase de passe oubliée ? Utiliser la phrase de secours
                 </Button>
               </div>
-            </form>
+            </>
           )}
 
-          {!setupRecoveryPhrase && encryptionState === "locked" && showRecoveryForm && (
-            <form
-              className={styles.form}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void unlockRecovery();
-              }}
-            >
-              <p className={styles.muted}>
-                Saisissez vos 12 mots de secours, dans l'ordre. Vous pouvez définir une nouvelle
-                phrase de passe au passage.
+          {!shownRecoveryPhrase &&
+            encryptionState === "legacy-transition" &&
+            showRecoveryForm &&
+            recoveryForm}
+
+          {!shownRecoveryPhrase && ready && (
+            <>
+              <p className={styles.muted} role="status">
+                Chiffrement prêt : la clé est sur cet appareil, les titres partent chiffrés, seuls
+                vous pouvez les lire.
               </p>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={recoveryPhraseId}>
-                  Phrase de secours (12 mots)
-                </label>
-                <input
-                  id={recoveryPhraseId}
-                  className={styles.input}
-                  type="text"
-                  autoComplete="off"
-                  value={recoveryInput}
-                  onChange={(event) => setRecoveryInput(event.target.value)}
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={recoveryNewPassphraseId}>
-                  Nouvelle phrase de passe (optionnel)
-                </label>
-                <input
-                  id={recoveryNewPassphraseId}
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={10}
-                  value={recoveryNewPassphrase}
-                  onChange={(event) => setRecoveryNewPassphrase(event.target.value)}
-                />
-              </div>
-              <RememberDeviceCheckbox
-                checked={rememberOnDevice}
-                onChange={setRememberOnDevice}
-                disabled={encryptionBusy}
-              />
-              <div className={styles.formActions}>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setEncryptionError("");
-                    setShowRecoveryForm(false);
+
+              {encryption?.legacyPassphraseEnvelope && (
+                <>
+                  <p className={styles.warning} role="alert">
+                    L'ancienne enveloppe phrase de passe existe encore côté serveur. Terminez la
+                    transition pour la supprimer.
+                  </p>
+                  {legacyForm}
+                </>
+              )}
+
+              {justRecovered && (
+                <div className={styles.form}>
+                  <p className={styles.muted}>
+                    Vous venez d'utiliser votre phrase de secours. Si elle a pu être vue par
+                    quelqu'un, régénérez-en une nouvelle : l'ancienne ne fonctionnera plus.
+                  </p>
+                  <div className={styles.formActions}>
+                    <Button variant="secondary" onClick={() => setJustRecovered(false)}>
+                      Plus tard
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={encryptionBusy}
+                      onClick={() => void regenerateRecovery()}
+                    >
+                      Régénérer la phrase de secours
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {showApprove && !approveLookup && (
+                <form
+                  className={styles.form}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void lookupPairing();
                   }}
                 >
-                  Retour à la phrase de passe
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={encryptionBusy || recoveryInput.trim() === ""}
-                >
-                  {encryptionBusy ? "Déverrouillage…" : "Déverrouiller avec la phrase de secours"}
-                </Button>
-              </div>
-            </form>
+                  <p className={styles.muted}>
+                    Sur le nouvel appareil, ouvrez Réglages → Synchronisation → « Appairer cet
+                    appareil », puis saisissez ici le code affiché (ou collez sa chaîne QR).
+                  </p>
+                  <div className={styles.field}>
+                    <label className={styles.label} htmlFor={approveCodeId}>
+                      Code d'appairage ou chaîne QR
+                    </label>
+                    <input
+                      id={approveCodeId}
+                      className={styles.input}
+                      type="text"
+                      autoComplete="off"
+                      value={approveInput}
+                      onChange={(event) => setApproveInput(event.target.value)}
+                    />
+                  </div>
+                  <div className={styles.formActions}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setShowApprove(false);
+                        setApproveInput("");
+                        setEncryptionError("");
+                      }}
+                    >
+                      Annuler
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={encryptionBusy || approveInput.trim() === ""}
+                    >
+                      {encryptionBusy ? "Recherche…" : "Rechercher l'appareil"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {showApprove && approveLookup && (
+                <div className={styles.form}>
+                  <p className={styles.muted}>
+                    Appareil à appairer : <strong>{approveLookup.deviceLabel}</strong>
+                  </p>
+                  <p className={styles.muted}>
+                    Empreinte affichée sur le nouvel appareil :{" "}
+                    <strong>{approveLookup.fingerprint}</strong>. N'approuvez que si elle correspond
+                    exactement, et si c'est bien votre appareil (code valable jusqu'à{" "}
+                    {formatTime(approveLookup.expiresAt)}). Approuver lui transmet la clé de
+                    chiffrement de votre compte.
+                  </p>
+                  <div className={styles.formActions}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setApproveLookup(null);
+                        setEncryptionError("");
+                      }}
+                    >
+                      Retour
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={encryptionBusy}
+                      onClick={() => void approvePairing()}
+                    >
+                      {encryptionBusy ? "Approbation…" : "Approuver cet appareil"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {confirmRegenerate && (
+                <div className={styles.form}>
+                  <p className={styles.warning} role="alert">
+                    Une nouvelle phrase de secours remplacera l'actuelle, qui ne fonctionnera plus.
+                    Vos autres appareils devront être réappairés depuis un appareil déverrouillé, ou
+                    récupérés avec la nouvelle phrase. Continuez seulement si vous pouvez noter la
+                    nouvelle phrase tout de suite.
+                  </p>
+                  <div className={styles.formActions}>
+                    <Button variant="secondary" onClick={() => setConfirmRegenerate(false)}>
+                      Annuler
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={encryptionBusy}
+                      onClick={() => void regenerateRecovery()}
+                    >
+                      {encryptionBusy ? "Régénération…" : "Régénérer quand même"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {confirmRemove && (
+                <div className={styles.form}>
+                  <p className={styles.warning} role="alert">
+                    Retirer cet appareil supprime la clé de chiffrement de cette machine. La
+                    synchronisation y deviendra impossible jusqu'à un nouvel appairage depuis un
+                    appareil déverrouillé, ou une récupération avec la phrase de secours. Si c'est
+                    votre seul appareil et que vous n'avez pas la phrase de secours, vos données
+                    synchronisées deviendront illisibles.
+                  </p>
+                  <div className={styles.formActions}>
+                    <Button variant="secondary" onClick={() => setConfirmRemove(false)}>
+                      Annuler
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={encryptionBusy}
+                      onClick={() => void removeDevice()}
+                    >
+                      {encryptionBusy ? "Retrait…" : "Retirer cet appareil"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {!showApprove && !confirmRegenerate && !confirmRemove && !justRecovered && (
+                <div className={styles.formActions}>
+                  <Button
+                    variant="secondary"
+                    disabled={encryptionBusy}
+                    onClick={() => {
+                      setNotice("");
+                      setShowApprove(true);
+                    }}
+                  >
+                    Ajouter un appareil
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={encryptionBusy}
+                    onClick={() => setConfirmRegenerate(true)}
+                  >
+                    Régénérer la phrase de secours
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={encryptionBusy}
+                    onClick={() => setConfirmRemove(true)}
+                  >
+                    Retirer cet appareil
+                  </Button>
+                </div>
+              )}
+            </>
           )}
 
-          {!setupRecoveryPhrase && encryptionState === "unlocked" && (
-            <p className={styles.muted} role="status">
-              Chiffrement déverrouillé : les titres partent chiffrés, seuls vous pouvez les lire.
-              {status.encryptionRemembered
-                ? " « Rester déverrouillé sur cet appareil » est actif : la clé est dans le " +
-                  "trousseau de cette machine. Verrouiller la supprime."
-                : ""}
-            </p>
+          {!shownRecoveryPhrase && encryptionState === "ready" && lockedPrivacy && (
+            <div className={styles.form}>
+              <p className={styles.muted} role="status">
+                Verrouillé pour la confidentialité : la clé a été effacée de la mémoire, mais elle
+                reste sur cet appareil. Le prochain statut ou la prochaine synchronisation la
+                restaurera automatiquement, sans secret. Pour empêcher durablement cet appareil de
+                synchroniser, utilisez « Retirer cet appareil » après déverrouillage.
+              </p>
+              <div className={styles.formActions}>
+                <Button variant="primary" onClick={() => void load()}>
+                  Déverrouiller
+                </Button>
+              </div>
+            </div>
           )}
 
           <div className={styles.formActions}>
             <Button
               variant="primary"
               onClick={() => void syncNow()}
-              disabled={syncing || encryptionState !== "unlocked" || setupRecoveryPhrase !== null}
+              disabled={syncing || !ready || shownRecoveryPhrase !== null}
             >
               {syncing ? "Synchronisation…" : "Synchroniser maintenant"}
             </Button>
-            {encryptionState === "unlocked" && !setupRecoveryPhrase && (
+            {ready && !shownRecoveryPhrase && (
               <Button
                 variant="secondary"
                 onClick={() => void lock()}
                 disabled={encryptionBusy || syncing}
               >
-                Verrouiller le chiffrement
+                Verrouiller
               </Button>
             )}
             <Button variant="secondary" onClick={() => void unlink()} disabled={unlinking}>
               Délier le vault
             </Button>
           </div>
-          {encryptionState !== "unlocked" && (
+          {!ready && (
             <p className={styles.hint}>
-              La synchronisation exige le chiffrement déverrouillé : aucun titre ne part en clair.
+              La synchronisation exige la clé de chiffrement sur cet appareil : aucun titre ne part
+              en clair.
             </p>
           )}
           {report && (

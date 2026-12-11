@@ -93,16 +93,18 @@ pub struct SyncStatus {
     /// `false` sur une autre machine même si le vault est lié : l'utilisateur
     /// doit s'y reconnecter.
     pub session_present: bool,
-    /// `true` si la clé de chiffrement E2E est déverrouillée en mémoire sur
-    /// cette machine. Sans elle, `sync_now` refuse plutôt que d'envoyer du
-    /// clair.
+    /// `true` si la clé de chiffrement E2E est en mémoire, prête à
+    /// synchroniser. Sans elle, `sync_now` refuse plutôt que d'envoyer du
+    /// clair. Après un verrouillage de confidentialité, le prochain statut
+    /// la restaure depuis l'appareil sans secret.
     pub encryption_unlocked: bool,
-    /// `true` si l'opt-in « Rester déverrouillé sur cet appareil » est
-    /// actif : clé mémorisée dans le trousseau système de cette machine,
-    /// liée au couple vault + compte (§12.11 de la doc). Décoché par
-    /// défaut ; verrouillage/déliaison/changement de vault ou de compte
-    /// suppriment l'entrée.
-    pub encryption_remembered: bool,
+    /// `true` si la clé de données est présente sur cet appareil (trousseau
+    /// système, liée au couple vault + compte). Depuis la refonte du modèle
+    /// de clés (2026-12-11), elle y est toujours stockée à la création, à
+    /// l'appairage, à la récupération ou à la transition : plus de phrase
+    /// de passe ni d'opt-in. Retrait de l'appareil, déliaison, changement
+    /// de compte ou de vault la suppriment.
+    pub encryption_on_device: bool,
     /// Dernière synchro réussie (fin de `sync_now`), `null` si jamais.
     pub last_synced_at: Option<String>,
     /// Nombre de rappels connus à distance au dernier échange.
@@ -111,21 +113,74 @@ pub struct SyncStatus {
 
 /// État du chiffrement E2E pour l'UI, après lecture de `user_keys`.
 ///
-/// `state` : `not-configured` (aucun enregistrement de clés pour ce compte :
-/// premier appareil, configuration à faire), `locked` (enregistrement
-/// présent, clé non déverrouillée sur cette machine), `unlocked`.
+/// `state` : `not-configured` (aucun enregistrement : premier appareil),
+/// `pairing-required` (clés existantes, absentes de cet appareil),
+/// `legacy-transition` (ancien enregistrement avec enveloppe phrase de
+/// passe, clé absente de cet appareil), `ready` (clé sur cet appareil).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncEncryptionStatus {
     pub state: String,
+    /// `true` si le serveur porte encore l'ancienne enveloppe phrase de
+    /// passe (v1) : même à l'état `ready`, la transition reste à proposer.
+    pub legacy_passphrase_envelope: bool,
+    /// Avertissement non bloquant (ex. transition réussie localement mais
+    /// suppression de l'enveloppe serveur échouée).
+    pub warning: Option<String>,
 }
 
-/// Résultat de la configuration initiale du chiffrement : la phrase de
-/// secours, affichée **une seule fois** par l'UI puis oubliée.
+impl SyncEncryptionStatus {
+    pub fn new(state: &str, legacy_passphrase_envelope: bool) -> Self {
+        Self {
+            state: state.to_string(),
+            legacy_passphrase_envelope,
+            warning: None,
+        }
+    }
+}
+
+/// Résultat de la configuration initiale (ou d'une régénération) : la
+/// phrase de secours, affichée **une seule fois** par l'UI puis oubliée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncEncryptionSetup {
     pub recovery_phrase: String,
+}
+
+/// Session d'appairage créée par un nouvel appareil : code court à saisir
+/// sur un appareil déverrouillé, ou chaîne QR à scanner/coller, empreinte
+/// de la clé publique éphémère à vérifier des deux côtés. Expire en
+/// 5 minutes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPairingStart {
+    pub session_id: String,
+    /// Code court affiché, forme `XXXX-XXXX`.
+    pub code: String,
+    /// Chaîne QR `dayali-pair:v1:<sessionId>:<code8>:<clé publique>`.
+    pub qr_payload: String,
+    pub fingerprint: String,
+    pub expires_at: String,
+}
+
+/// État d'une session d'appairage interrogée par le nouvel appareil :
+/// `pending`, `approved` (clé reçue et stockée à cet appel), `expired`,
+/// `claimed` (déjà récupérée).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPairingPoll {
+    pub state: String,
+}
+
+/// Session d'appairage retrouvée par l'appareil approbateur (code saisi ou
+/// chaîne QR collée) : à confirmer (appareil + empreinte) avant approbation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPairingLookup {
+    pub session_id: String,
+    pub device_label: String,
+    pub fingerprint: String,
+    pub expires_at: String,
 }
 
 /// Compte rendu d'un échange `sync_now`.

@@ -13,6 +13,14 @@ aes-gcm = "=0.11.1"
 base64 = "=0.23.1"
 bip39 = { version = "=3.0.0", default-features = false, features = ["french", "alloc"] }
 getrandom = "=0.4.4"
+# Appairage d'appareil (protocole p1, module pairing) : ECDH P-256 — courbe
+# choisie parce que WebCrypto la prend en charge dans tous les navigateurs
+# réels (Firefox/Safari compris), contrairement à X25519 encore partiel.
+# p256/hkdf/sha2 sont les crates RustCrypto, même famille qu'argon2/aes-gcm
+# déjà épinglées ; versions exactes comme le reste de la crate.
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
+hkdf = "=0.12.4"
+sha2 = "=0.10.9"
 serde = { version = "1", features = ["derive"] }
 unicode-normalization = "=0.1.26"
 zeroize = { version = "=1.9.2", features = ["derive"] }

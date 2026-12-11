@@ -27,6 +27,9 @@ import type {
   SyncEncryptionSetup,
   SyncEncryptionStatus,
   SyncLinkInput,
+  SyncPairingLookup,
+  SyncPairingPoll,
+  SyncPairingStart,
   SyncReport,
   SyncStatus,
   VaultInfo,
@@ -209,23 +212,70 @@ export interface IpcApi {
   syncUnlink(): Promise<SyncStatus>;
   /** Échange complet : pull puis push des rappels. Refuse si le chiffrement est verrouillé. */
   syncNow(): Promise<SyncReport>;
-  /** État du chiffrement E2E : non configuré (premier appareil), verrouillé ou déverrouillé. */
+  /**
+   * État du chiffrement E2E sur cet appareil : non configuré (premier
+   * appareil), appairage requis, transition legacy, ou prêt. Restaure la
+   * clé de l'appareil si elle est présente et cohérente avec les
+   * enveloppes serveur ; sinon l'invalide explicitement.
+   */
   syncEncryptionStatus(): Promise<SyncEncryptionStatus>;
   /**
-   * Configuration initiale (premier appareil) : crée les clés, rend la
-   * phrase de secours une fois. `rememberOnDevice` (opt-in, défaut
-   * `false`) mémorise la clé dans le trousseau de cet appareil.
+   * Configuration initiale (premier appareil) : génère automatiquement la
+   * clé de données, la stocke sur cet appareil, crée l'enregistrement
+   * serveur v2 (seule enveloppe : la phrase de secours) et rend cette
+   * phrase une seule fois. Refuse si un enregistrement existe déjà.
    */
-  syncSetupEncryption(passphrase: string, rememberOnDevice?: boolean): Promise<SyncEncryptionSetup>;
-  /** Déverrouille avec la phrase de passe (`rememberOnDevice` : opt-in §12.11). */
-  syncUnlock(passphrase: string, rememberOnDevice?: boolean): Promise<SyncEncryptionStatus>;
-  /** Déverrouille avec la phrase de secours, nouvelle phrase de passe optionnelle. */
-  syncUnlockRecovery(
-    phrase: string,
-    newPassphrase?: string,
-    rememberOnDevice?: boolean,
-  ): Promise<SyncEncryptionStatus>;
-  /** Verrouille : efface la clé de la mémoire et du trousseau de l'appareil. */
+  syncSetupEncryption(): Promise<SyncEncryptionSetup>;
+  /**
+   * Nouvel appareil : crée une session d'appairage (code court + chaîne QR
+   * + empreinte, 5 minutes) et garde la clé privée éphémère en mémoire.
+   */
+  syncPairingStart(): Promise<SyncPairingStart>;
+  /**
+   * Nouvel appareil : interroge la session. Si elle vient d'être approuvée,
+   * déchiffre la clé reçue, la stocke sur cet appareil et marque la session
+   * comme récupérée (`claimed` aux appels suivants).
+   */
+  syncPairingPoll(sessionId: string): Promise<SyncPairingPoll>;
+  /**
+   * Appareil déverrouillé : retrouve une session d'appairage par code court
+   * saisi ou chaîne QR collée, pour confirmation (appareil + empreinte).
+   */
+  syncPairingLookup(codeOrQr: string): Promise<SyncPairingLookup>;
+  /**
+   * Appareil déverrouillé : approuve la session (clé scellée pour le nouvel
+   * appareil). Refuse une session expirée ou déjà approuvée.
+   */
+  syncPairingApprove(sessionId: string): Promise<SyncEncryptionStatus>;
+  /**
+   * Récupération par la phrase de secours (12 mots) : déballage de
+   * l'enveloppe serveur, clé stockée sur cet appareil. Erreur explicite si
+   * la phrase est mauvaise.
+   */
+  syncRecoverWithPhrase(phrase: string): Promise<SyncEncryptionStatus>;
+  /**
+   * Régénère la phrase de secours (nouvelle enveloppe serveur) et la rend
+   * une seule fois. Les autres appareils devront être réappairés ou utiliser
+   * la nouvelle phrase.
+   */
+  syncRegenerateRecovery(): Promise<SyncEncryptionSetup>;
+  /**
+   * Transition depuis l'ancien modèle : déverrouille l'enveloppe phrase de
+   * passe une dernière fois, stocke la clé sur cet appareil et supprime
+   * l'enveloppe serveur (v2). Si la suppression échoue, l'état reste prêt
+   * localement avec un avertissement — jamais d'enfermement.
+   */
+  syncTransitionLegacy(passphrase: string): Promise<SyncEncryptionStatus>;
+  /**
+   * Retire cet appareil : supprime la clé du trousseau et de la mémoire.
+   * Il faudra le réappairer (ou la phrase de secours) pour resynchroniser.
+   */
+  syncRemoveDevice(): Promise<SyncStatus>;
+  /**
+   * Verrouillage de confidentialité : efface la clé de la mémoire, la
+   * conserve sur l'appareil. Le prochain statut/synchronisation la restaure
+   * automatiquement, sans secret.
+   */
   syncLock(): Promise<SyncStatus>;
 
   // Photo d'accueil Unsplash (mode en ligne optionnel). La clé de l'app reste en Rust.

@@ -529,6 +529,42 @@ describe("shims honnêtes", () => {
     await expect(ipc.syncUnlink()).rejects.toMatchObject({ code: "E_UNSUPPORTED" });
   });
 
+  it("chiffrement : état ready, clé sur l'appareil, commandes de clés refusées (coquille)", async () => {
+    const { ipc } = setup();
+    const status = await ipc.syncStatus();
+    expect(status.encryptionUnlocked).toBe(true);
+    expect(status.encryptionOnDevice).toBe(true);
+    expect(await ipc.syncEncryptionStatus()).toEqual({
+      state: "ready",
+      legacyPassphraseEnvelope: false,
+      warning: null,
+    });
+    // Gérées par la coquille (écrans appairage/transition/récupération,
+    // actions Session) : refus explicite, jamais de faux succès.
+    await expect(ipc.syncSetupEncryption()).rejects.toMatchObject({ code: "E_UNSUPPORTED" });
+    await expect(ipc.syncPairingStart()).rejects.toMatchObject({ code: "E_UNSUPPORTED" });
+    await expect(ipc.syncPairingPoll("session")).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncPairingLookup("AAAA-AAAA")).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncPairingApprove("session")).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncRecoverWithPhrase("douze mots")).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncRegenerateRecovery()).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncTransitionLegacy("phrase")).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+    });
+    await expect(ipc.syncRemoveDevice()).rejects.toMatchObject({ code: "E_UNSUPPORTED" });
+    await expect(ipc.syncLock()).rejects.toMatchObject({ code: "E_UNSUPPORTED" });
+  });
+
   it("photo d'accueil : pas d'Unsplash web, vues mémorisées localement", async () => {
     const { ipc } = setup();
     expect(await ipc.homePhotoUnsplash({ logicalDate: "2026-12-11", query: null })).toBeNull();

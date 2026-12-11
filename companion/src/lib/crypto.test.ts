@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   AAD,
   createKeyRecord,
+  createKeyRecordWithoutPassphrase,
   decryptText,
   encryptText,
   generateDataKey,
   generateRecoveryPhrase,
+  hasPassphraseWrap,
   isEncrypted,
   type KdfParams,
+  keyRecordFingerprint,
   recoveryEntropyFromPhrase,
   rewrapWithPassphrase,
+  rewrapWithRecovery,
   unwrapWithPassphrase,
   unwrapWithRecovery,
   WrongSecretError,
@@ -37,7 +41,7 @@ describe("enveloppes de la clé de données", () => {
     expect(unwrapped).toEqual(dataKey);
     expect(record.version).toBe(1);
     expect(record.kdfParams).toEqual(TEST_KDF);
-    expect(isEncrypted(record.wrappedKeyPassphrase)).toBe(true);
+    expect(isEncrypted(record.wrappedKeyPassphrase as string)).toBe(true);
   });
 
   it("mauvaise phrase de passe : rejetée", async () => {
@@ -138,5 +142,84 @@ describe("chiffrement de contenu", () => {
     await expect(
       decryptText(dataKey, "Titre en clair du bureau", AAD.reminderTitle),
     ).rejects.toThrow();
+  });
+});
+
+describe("enregistrement version 2, sans phrase de passe", () => {
+  it("création : enveloppe de secours seule, champs phrase de passe à null", async () => {
+    const dataKey = generateDataKey();
+    const { phrase, entropy } = generateRecoveryPhrase();
+    const record = await createKeyRecordWithoutPassphrase(dataKey, entropy, TEST_KDF);
+
+    expect(record.version).toBe(2);
+    expect(record.wrappedKeyPassphrase).toBeNull();
+    expect(record.passphraseSalt).toBeNull();
+    expect(hasPassphraseWrap(record)).toBe(false);
+    expect(isEncrypted(record.wrappedKeyRecovery)).toBe(true);
+    expect(await unwrapWithRecovery(record, recoveryEntropyFromPhrase(phrase))).toEqual(dataKey);
+  });
+
+  it("déverrouillage par phrase de passe : refus explicite, pas de fausse phrase", async () => {
+    const dataKey = generateDataKey();
+    const { entropy } = generateRecoveryPhrase();
+    const record = await createKeyRecordWithoutPassphrase(dataKey, entropy, TEST_KDF);
+
+    await expect(unwrapWithPassphrase(record, PASSPHRASE)).rejects.toThrow(
+      /plus de phrase de passe/,
+    );
+    await expect(unwrapWithPassphrase(record, PASSPHRASE)).rejects.not.toBeInstanceOf(
+      WrongSecretError,
+    );
+  });
+
+  it("mauvaise phrase de secours : rejetée", async () => {
+    const dataKey = generateDataKey();
+    const { entropy } = generateRecoveryPhrase();
+    const other = generateRecoveryPhrase();
+    const record = await createKeyRecordWithoutPassphrase(dataKey, entropy, TEST_KDF);
+
+    await expect(unwrapWithRecovery(record, other.entropy)).rejects.toBeInstanceOf(
+      WrongSecretError,
+    );
+  });
+
+  it("régénération : nouvelle phrase de secours, ancienne inutilisable, version conservée", async () => {
+    const dataKey = generateDataKey();
+    const first = generateRecoveryPhrase();
+    const record = await createKeyRecordWithoutPassphrase(dataKey, first.entropy, TEST_KDF);
+    const second = generateRecoveryPhrase();
+
+    const updated = await rewrapWithRecovery(record, dataKey, second.entropy);
+    expect(updated.version).toBe(2);
+    expect(updated.wrappedKeyPassphrase).toBeNull();
+    expect(updated.wrappedKeyRecovery).not.toBe(record.wrappedKeyRecovery);
+    expect(await unwrapWithRecovery(updated, second.entropy)).toEqual(dataKey);
+    await expect(unwrapWithRecovery(updated, first.entropy)).rejects.toBeInstanceOf(
+      WrongSecretError,
+    );
+  });
+
+  it("empreinte : compatible nulls, stable, sensible à la transition et à la régénération", async () => {
+    const dataKey = generateDataKey();
+    const { entropy } = generateRecoveryPhrase();
+    const legacy = await createKeyRecord(dataKey, PASSPHRASE, entropy, TEST_KDF);
+    const transitioned = {
+      ...legacy,
+      version: 2 as const,
+      wrappedKeyPassphrase: null,
+      passphraseSalt: null,
+    };
+
+    const fingerprint = await keyRecordFingerprint(transitioned);
+    expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(await keyRecordFingerprint({ ...transitioned })).toBe(fingerprint);
+    expect(await keyRecordFingerprint(legacy)).not.toBe(fingerprint);
+
+    const regenerated = await rewrapWithRecovery(
+      transitioned,
+      dataKey,
+      generateRecoveryPhrase().entropy,
+    );
+    expect(await keyRecordFingerprint(regenerated)).not.toBe(fingerprint);
   });
 });

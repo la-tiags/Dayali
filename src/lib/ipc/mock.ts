@@ -23,6 +23,9 @@ import type {
   SyncBinding,
   SyncEncryptionSetup,
   SyncEncryptionStatus,
+  SyncPairingLookup,
+  SyncPairingPoll,
+  SyncPairingStart,
   SyncReport,
   SyncStatus,
   VaultInfo,
@@ -86,10 +89,23 @@ export interface MockIpcOptions {
    */
   readonly syncBinding?: SyncBinding;
   /**
-   * Chiffrement déjà configuré sur un autre appareil (phrase de passe et
-   * phrase de secours connues du mock, verrouillé au départ).
+   * Chiffrement déjà configuré sur un autre appareil : phrase de secours
+   * connue du mock, clé absente de cet appareil au départ (appairage
+   * requis), sauf `onDevice`. `legacyPassphrase` simule un ancien
+   * enregistrement v1 avec enveloppe phrase de passe (transition).
    */
-  readonly syncEncryption?: { readonly passphrase: string; readonly recoveryPhrase: string };
+  readonly syncEncryption?: {
+    readonly recoveryPhrase: string;
+    readonly legacyPassphrase?: string;
+    readonly onDevice?: boolean;
+  };
+  /**
+   * Appairage simulé : par défaut, un autre appareil approuve dès le
+   * premier `syncPairingPoll`. `false` laisse la session en attente.
+   */
+  readonly syncPairingAutoApprove?: boolean;
+  /** Transition legacy : la suppression de l'enveloppe serveur échoue. */
+  readonly syncTransitionClearFails?: boolean;
 }
 
 export interface MockModuleData {
@@ -319,18 +335,66 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
   // n'a rien à pousser ni à tirer, il valide le contrat (lié + session).
   let syncBinding: SyncBinding | null = options.syncBinding ? clone(options.syncBinding) : null;
   let syncSessionPresent = false;
-  // Chiffrement E2E simulé, miroir du contrat Rust : configuré ou non,
-  // déverrouillé en mémoire, mémorisé sur l'appareil seulement si l'opt-in
-  // « rester déverrouillé » a été coché, jamais d'échange verrouillé.
-  let syncEncryption: { passphrase: string; recoveryPhrase: string } | null = options.syncEncryption
-    ? { ...options.syncEncryption }
-    : null;
+  // Chiffrement E2E simulé, miroir du contrat Rust (nouveau modèle de
+  // clés) : la clé vit sur l'appareil (trousseau simulé) dès la création,
+  // l'appairage, la récupération ou la transition ; plus de phrase de
+  // passe, sauf l'enveloppe legacy en attente de transition. Jamais
+  // d'échange sans clé en mémoire.
+  let syncEncryption: { recoveryPhrase: string; legacyPassphrase: string | null } | null =
+    options.syncEncryption
+      ? {
+          recoveryPhrase: options.syncEncryption.recoveryPhrase,
+          legacyPassphrase: options.syncEncryption.legacyPassphrase ?? null,
+        }
+      : null;
   let syncEncryptionUnlocked = false;
-  let syncEncryptionRemembered = false;
+  let syncEncryptionOnDevice = options.syncEncryption?.onDevice ?? false;
+  // Session d'appairage du nouvel appareil (mock) et sessions approuvables
+  // retrouvées par code/QR depuis cet appareil déverrouillé.
+  let mockPairing: {
+    sessionId: string;
+    code: string;
+    state: "pending" | "claimed";
+    polls: number;
+    expiresAt: string;
+  } | null = null;
+  const mockApprovedPairings = new Set<string>();
   const MOCK_RECOVERY_PHRASE =
     "abricot banane cerise datte figue grenade kiwi litchi mangue nectarine orange poire";
+  const MOCK_NEW_RECOVERY_PHRASE =
+    "pomme raisin kiwi mangue orange poire cerise datte figue grenade litchi nectarine";
   const MOCK_SYNC_USER_ID = "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b";
   const MOCK_SYNC_VAULT_ID = "0199a1b2-7ff0-7a01-8a01-000000000042";
+
+  function requireSyncSession(): void {
+    requireVault();
+    if (!syncBinding?.linked || !syncSessionPresent) {
+      throw new IpcError(
+        "E_UNAUTHORIZED",
+        "Vault non lié : liez-le dans Réglages → Synchronisation avant de synchroniser.",
+      );
+    }
+  }
+
+  /** Restauration automatique depuis l'appareil (statut/synchro), comme Rust. */
+  function restoreEncryptionFromDevice(): void {
+    if (syncEncryptionOnDevice && syncBinding?.linked && syncSessionPresent) {
+      syncEncryptionUnlocked = true;
+    }
+  }
+
+  function encryptionStatusOf(warning: string | null = null): SyncEncryptionStatus {
+    const legacyPassphraseEnvelope = syncEncryption?.legacyPassphrase != null;
+    if (!syncEncryption) return { state: "not-configured", legacyPassphraseEnvelope, warning };
+    if (syncEncryptionUnlocked || syncEncryptionOnDevice) {
+      return { state: "ready", legacyPassphraseEnvelope, warning };
+    }
+    return {
+      state: legacyPassphraseEnvelope ? "legacy-transition" : "pairing-required",
+      legacyPassphraseEnvelope,
+      warning,
+    };
+  }
 
   function syncStatusOf(): SyncStatus {
     if (!syncBinding?.linked) {
@@ -340,7 +404,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
         userId: null,
         sessionPresent: false,
         encryptionUnlocked: false,
-        encryptionRemembered: false,
+        encryptionOnDevice: false,
         lastSyncedAt: null,
         knownRemoteCount: 0,
       };
@@ -351,7 +415,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       userId: syncBinding.userId,
       sessionPresent: syncSessionPresent,
       encryptionUnlocked: syncEncryptionUnlocked,
-      encryptionRemembered: syncEncryptionRemembered,
+      encryptionOnDevice: syncEncryptionOnDevice,
       lastSyncedAt:
         [syncBinding.lastPullAt, syncBinding.lastPushAt]
           .filter((value): value is string => value !== null)
@@ -453,7 +517,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       const path = input.path.trim();
       if (activeVaultPath !== null && activeVaultPath !== path) {
         syncEncryptionUnlocked = false;
-        syncEncryptionRemembered = false;
+        syncEncryptionOnDevice = false;
       }
       if (!path) throw new IpcError("E_NOT_FOUND", "Aucun dossier sélectionné.");
       const vault = vaults.get(path) ?? createVault(path);
@@ -518,7 +582,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       const path = joinPath(parentPath, input.name);
       if (activeVaultPath !== null && activeVaultPath !== path) {
         syncEncryptionUnlocked = false;
-        syncEncryptionRemembered = false;
+        syncEncryptionOnDevice = false;
       }
       // Le mock ne lit pas le disque : seul un vault déjà connu peut simuler un
       // dossier existant non vide, avec le même contrat que Rust.
@@ -538,7 +602,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     async vaultClose(): Promise<void> {
       activeVaultPath = null;
       syncEncryptionUnlocked = false;
-      syncEncryptionRemembered = false;
+      syncEncryptionOnDevice = false;
     },
 
     async configGet(): Promise<ConfigSnapshot> {
@@ -960,6 +1024,7 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     // Le mock navigateur ne fait aucun appel réseau : la photo embarquée reste affichée.
     async syncStatus(): Promise<SyncStatus> {
       requireVault();
+      restoreEncryptionFromDevice();
       return syncStatusOf();
     },
 
@@ -994,9 +1059,9 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       // (trousseau simulé), comme Rust l'enregistre dans le trousseau.
       syncSessionPresent = true;
       syncEncryptionUnlocked = false;
-      // Reconnexion au même compte : l'opt-in appareil survit et le statut
-      // suivant redéverrouille ; un autre compte l'effacerait (Rust).
-      if (syncEncryptionRemembered) syncEncryptionUnlocked = true;
+      // Reconnexion au même compte : la clé de l'appareil survit et
+      // redéverrouille ; un autre compte l'effacerait (Rust).
+      if (syncEncryptionOnDevice) syncEncryptionUnlocked = true;
       syncBinding = {
         schemaVersion: 1,
         linked: true,
@@ -1015,7 +1080,8 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     async syncUnlink(): Promise<SyncStatus> {
       requireVault();
       syncEncryptionUnlocked = false;
-      syncEncryptionRemembered = false;
+      syncEncryptionOnDevice = false;
+      mockPairing = null;
       if (!syncBinding?.linked) return syncStatusOf();
       syncSessionPresent = false;
       syncBinding = {
@@ -1043,10 +1109,11 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
           "Session absente sur cette machine : reconnectez-vous dans Réglages → Synchronisation.",
         );
       }
+      restoreEncryptionFromDevice();
       if (!syncEncryptionUnlocked) {
         throw new IpcError(
           "E_UNAUTHORIZED",
-          "Chiffrement verrouillé : déverrouillez avec votre phrase de passe dans Réglages → Synchronisation avant de synchroniser (aucun envoi en clair).",
+          "Clé de chiffrement absente de cet appareil : appairez-le depuis un appareil déverrouillé ou utilisez votre phrase de secours dans Réglages → Synchronisation avant de synchroniser (aucun envoi en clair).",
         );
       }
       // Sans réseau, rien à pousser ni à tirer : l'échange réussit à vide
@@ -1065,68 +1132,117 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
     },
 
     async syncEncryptionStatus(): Promise<SyncEncryptionStatus> {
-      requireVault();
-      if (!syncBinding?.linked || !syncSessionPresent) {
-        throw new IpcError(
-          "E_UNAUTHORIZED",
-          "Vault non lié : liez-le dans Réglages → Synchronisation avant de synchroniser.",
-        );
-      }
-      if (syncEncryptionUnlocked) return { state: "unlocked" };
-      return { state: syncEncryption ? "locked" : "not-configured" };
+      requireSyncSession();
+      restoreEncryptionFromDevice();
+      return encryptionStatusOf();
     },
 
-    async syncSetupEncryption(
-      passphrase: string,
-      rememberOnDevice = false,
-    ): Promise<SyncEncryptionSetup> {
-      requireVault();
-      if (passphrase.length < 10) {
-        throw new IpcError(
-          "E_SCHEMA_INVALID",
-          "Phrase de passe trop courte : 10 caractères minimum.",
-        );
-      }
+    async syncSetupEncryption(): Promise<SyncEncryptionSetup> {
+      requireSyncSession();
       if (syncEncryption) {
         throw new IpcError(
           "E_CONFLICT",
-          "Des clés existent déjà pour ce compte (configurées sur un autre appareil) : déverrouillez avec votre phrase de passe ou votre phrase de secours.",
+          "Des clés existent déjà pour ce compte (configurées sur un autre appareil) : appairez cet appareil ou utilisez votre phrase de secours.",
         );
       }
-      syncEncryption = { passphrase, recoveryPhrase: MOCK_RECOVERY_PHRASE };
+      syncEncryption = { recoveryPhrase: MOCK_RECOVERY_PHRASE, legacyPassphrase: null };
       syncEncryptionUnlocked = true;
-      syncEncryptionRemembered = rememberOnDevice;
+      syncEncryptionOnDevice = true;
       return { recoveryPhrase: MOCK_RECOVERY_PHRASE };
     },
 
-    async syncUnlock(passphrase: string, rememberOnDevice = false): Promise<SyncEncryptionStatus> {
-      requireVault();
+    async syncPairingStart(): Promise<SyncPairingStart> {
+      requireSyncSession();
       if (!syncEncryption) {
         throw new IpcError(
           "E_UNAUTHORIZED",
           "Aucun enregistrement de clés pour ce compte : configurez le chiffrement d'abord.",
         );
       }
-      if (passphrase !== syncEncryption.passphrase) {
-        throw new IpcError("E_UNAUTHORIZED", "Phrase de passe ou phrase de secours incorrecte.");
-      }
-      syncEncryptionUnlocked = true;
-      syncEncryptionRemembered = rememberOnDevice;
-      return { state: "unlocked" };
-    },
-
-    async syncUnlockRecovery(
-      phrase: string,
-      newPassphrase?: string,
-      rememberOnDevice = false,
-    ): Promise<SyncEncryptionStatus> {
-      requireVault();
-      if (newPassphrase !== undefined && newPassphrase.length < 10) {
+      restoreEncryptionFromDevice();
+      if (syncEncryptionUnlocked) {
         throw new IpcError(
-          "E_SCHEMA_INVALID",
-          "Phrase de passe trop courte : 10 caractères minimum.",
+          "E_CONFLICT",
+          "Cet appareil possède déjà la clé de chiffrement : l'appairage sert à ajouter un autre appareil.",
         );
       }
+      const sessionId = "mock-pairing-session";
+      const code = "7K3M-9QX2";
+      const expiresAt = new Date(now().getTime() + 5 * 60_000).toISOString();
+      mockPairing = { sessionId, code, state: "pending", polls: 0, expiresAt };
+      return {
+        sessionId,
+        code,
+        qrPayload: `dayali-pair:v1:${sessionId}:7K3M9QX2:mock-public-key`,
+        fingerprint: "D4C3-6F11",
+        expiresAt,
+      };
+    },
+
+    async syncPairingPoll(sessionId: string): Promise<SyncPairingPoll> {
+      requireSyncSession();
+      if (!mockPairing || mockPairing.sessionId !== sessionId) {
+        throw new IpcError("E_NOT_FOUND", "Session d'appairage inconnue sur cet appareil.");
+      }
+      if (mockPairing.state === "claimed") return { state: "claimed" };
+      if (now().toISOString() > mockPairing.expiresAt) return { state: "expired" };
+      mockPairing.polls += 1;
+      // Premier interrogation : en attente (le code est affiché) ; ensuite
+      // l'autre appareil approuve.
+      if (options.syncPairingAutoApprove === false || mockPairing.polls < 2) {
+        return { state: "pending" };
+      }
+      // Un autre appareil a approuvé : clé reçue, stockée, session récupérée.
+      mockPairing.state = "claimed";
+      syncEncryptionOnDevice = true;
+      syncEncryptionUnlocked = true;
+      return { state: "approved" };
+    },
+
+    async syncPairingLookup(codeOrQr: string): Promise<SyncPairingLookup> {
+      requireSyncSession();
+      restoreEncryptionFromDevice();
+      if (!syncEncryptionUnlocked) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Cet appareil ne possède pas la clé : seul un appareil déverrouillé peut approuver un appairage.",
+        );
+      }
+      const input = codeOrQr.trim();
+      const qr = /^dayali-pair:v1:([^:]+):([A-Za-z0-9]{8}):(.+)$/.exec(input);
+      const code = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!qr && code.length !== 8) {
+        throw new IpcError(
+          "E_SCHEMA_INVALID",
+          "Code d'appairage illisible : saisissez le code à 8 caractères ou collez la chaîne QR complète.",
+        );
+      }
+      return {
+        sessionId: qr?.[1] ?? `mock-pairing-${code}`,
+        deviceLabel: "Autre appareil",
+        fingerprint: "AB12-CD34",
+        expiresAt: new Date(now().getTime() + 5 * 60_000).toISOString(),
+      };
+    },
+
+    async syncPairingApprove(sessionId: string): Promise<SyncEncryptionStatus> {
+      requireSyncSession();
+      restoreEncryptionFromDevice();
+      if (!syncEncryptionUnlocked) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Cet appareil ne possède pas la clé : seul un appareil déverrouillé peut approuver un appairage.",
+        );
+      }
+      if (mockApprovedPairings.has(sessionId)) {
+        throw new IpcError("E_CONFLICT", "Cette session d'appairage a déjà été approuvée.");
+      }
+      mockApprovedPairings.add(sessionId);
+      return encryptionStatusOf();
+    },
+
+    async syncRecoverWithPhrase(phrase: string): Promise<SyncEncryptionStatus> {
+      requireSyncSession();
       if (!syncEncryption) {
         throw new IpcError(
           "E_UNAUTHORIZED",
@@ -1137,16 +1253,59 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       if (normalized !== syncEncryption.recoveryPhrase) {
         throw new IpcError("E_UNAUTHORIZED", "Phrase de secours incorrecte pour ce compte.");
       }
-      if (newPassphrase !== undefined) syncEncryption.passphrase = newPassphrase;
+      syncEncryptionOnDevice = true;
       syncEncryptionUnlocked = true;
-      syncEncryptionRemembered = rememberOnDevice;
-      return { state: "unlocked" };
+      return encryptionStatusOf();
+    },
+
+    async syncRegenerateRecovery(): Promise<SyncEncryptionSetup> {
+      requireSyncSession();
+      restoreEncryptionFromDevice();
+      if (!syncEncryption || !syncEncryptionUnlocked) {
+        throw new IpcError(
+          "E_UNAUTHORIZED",
+          "Clé absente de cet appareil : appairez-le ou récupérez-la avec la phrase de secours avant de régénérer celle-ci.",
+        );
+      }
+      syncEncryption.recoveryPhrase = MOCK_NEW_RECOVERY_PHRASE;
+      return { recoveryPhrase: MOCK_NEW_RECOVERY_PHRASE };
+    },
+
+    async syncTransitionLegacy(passphrase: string): Promise<SyncEncryptionStatus> {
+      requireSyncSession();
+      if (!syncEncryption?.legacyPassphrase) {
+        throw new IpcError(
+          "E_CONFLICT",
+          "Aucune ancienne enveloppe phrase de passe à transitionner pour ce compte.",
+        );
+      }
+      if (passphrase !== syncEncryption.legacyPassphrase) {
+        throw new IpcError("E_UNAUTHORIZED", "Phrase de passe incorrecte.");
+      }
+      syncEncryptionOnDevice = true;
+      syncEncryptionUnlocked = true;
+      if (options.syncTransitionClearFails) {
+        return encryptionStatusOf(
+          "Clé stockée sur cet appareil, mais la suppression de l'ancienne enveloppe phrase de passe côté serveur a échoué : réessayez la transition plus tard, vos données restent accessibles.",
+        );
+      }
+      syncEncryption.legacyPassphrase = null;
+      return encryptionStatusOf();
+    },
+
+    async syncRemoveDevice(): Promise<SyncStatus> {
+      requireVault();
+      syncEncryptionUnlocked = false;
+      syncEncryptionOnDevice = false;
+      mockPairing = null;
+      return syncStatusOf();
     },
 
     async syncLock(): Promise<SyncStatus> {
       requireVault();
+      // Confidentialité seulement : la clé reste sur l'appareil, le
+      // prochain statut la restaurera sans secret.
       syncEncryptionUnlocked = false;
-      syncEncryptionRemembered = false;
       return syncStatusOf();
     },
 

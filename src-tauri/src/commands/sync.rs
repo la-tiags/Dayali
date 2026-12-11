@@ -1,30 +1,32 @@
 //! Commandes de synchronisation DayaliCompagnon (liaison liée au vault).
 //!
 //! - `sync_status` : état de la liaison (lié + session présente sur cette
-//!   machine + chiffrement déverrouillé/mémorisé), sans jamais exposer un
-//!   jeton. Restaure la clé mémorisée opt-in si elle existe pour ce couple
+//!   machine + clé en mémoire / sur l'appareil), sans jamais exposer un
+//!   jeton. Restaure la clé de l'appareil si elle existe pour ce couple
 //!   vault + compte et que la session de ce compte est présente.
 //! - `sync_link` : valide l'URL et la clé, se connecte par password grant,
 //!   enregistre la session dans le trousseau du système et écrit la liaison
-//!   dans le vault. Reconnexion à un **autre** compte : la clé mémorisée de
-//!   l'ancien compte est supprimée.
-//! - `sync_unlink` : efface session **et clé mémorisée** du trousseau,
-//!   verrouille le chiffrement et délie le vault (curseurs et `vaultId`
-//!   conservés).
-//! - `sync_encryption_status` / `sync_setup_encryption` / `sync_unlock` /
-//!   `sync_unlock_recovery` / `sync_lock` : cycle de vie de la clé E2E.
-//!   Par défaut la clé déverrouillée vit en mémoire seule (`AppState`) ;
-//!   l'opt-in « Rester déverrouillé sur cet appareil » (décoché par défaut)
-//!   la copie dans le trousseau système, entrée séparée liée au couple
-//!   vault + compte, jamais sur disque hors trousseau
-//!   (voir `docs/DAYALI-COMPAGNON.md` §12.11). Verrouiller supprime
-//!   l'entrée trousseau.
+//!   dans le vault. Reconnexion à un **autre** compte : la clé d'appareil
+//!   de l'ancien compte est supprimée.
+//! - `sync_unlink` : efface session **et clé d'appareil** du trousseau,
+//!   efface la mémoire et délie le vault (curseurs et `vaultId` conservés).
+//! - Cycle de vie de la clé E2E, nouveau modèle (2026-12-11) : plus de
+//!   phrase de passe. `sync_setup_encryption` (premier appareil, génération
+//!   automatique), `sync_pairing_start`/`sync_pairing_poll` (nouvel
+//!   appareil), `sync_pairing_lookup`/`sync_pairing_approve` (appareil
+//!   déverrouillé), `sync_recover_with_phrase` (filet 12 mots),
+//!   `sync_regenerate_recovery`, `sync_transition_legacy` (ancienne phrase
+//!   de passe, une dernière fois), `sync_remove_device` (supprime la clé de
+//!   l'appareil), `sync_lock` (confidentialité : mémoire seule effacée,
+//!   restauration automatique au prochain statut/synchronisation).
+//!   La clé est toujours stockée dans le trousseau système, entrée séparée
+//!   liée au couple vault + compte, jamais sur disque hors trousseau.
 //! - `sync_now` : échange complet (pull puis push, voir `services::sync`).
-//!   **Refuse si le chiffrement est verrouillé**, avant tout appel réseau :
-//!   aucun titre ne part en clair, jamais. Avant l'échange, l'empreinte des
-//!   enveloppes courantes est comparée à celle du déverrouillage : phrase
-//!   changée ailleurs ou clés recréées = clé mémorisée invalidée et refus
-//!   explicite, jamais d'échange avec une clé périmée.
+//!   **Refuse si la clé est absente de cet appareil**, avant tout appel
+//!   réseau : aucun titre ne part en clair, jamais. Avant l'échange,
+//!   l'empreinte des enveloppes courantes est comparée à celle connue :
+//!   clés recréées ou secours régénéré ailleurs = clé d'appareil invalidée
+//!   et refus explicite, jamais d'échange avec une clé périmée.
 //!
 //! Pas de verrou d'écriture `AppState` ici : un `MutexGuard` standard ne
 //! peut pas traverser un `await` dans le futur `Send` qu'exige une commande
@@ -41,23 +43,25 @@ use chrono::Utc;
 use tauri::State;
 use uuid::Uuid;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, PendingPairing};
 use crate::error::{DayaliError, ErrorCode};
 use crate::models::sync::{
-    SyncBinding, SyncEncryptionSetup, SyncEncryptionStatus, SyncReport, SyncStatus,
+    SyncBinding, SyncEncryptionSetup, SyncEncryptionStatus, SyncPairingLookup, SyncPairingPoll,
+    SyncPairingStart, SyncReport, SyncStatus,
 };
 use crate::services::sync::{
-    self as svc_sync, DeviceKeyStore, KeyringDeviceKeyStore, KeyringSessionStore, SessionStore,
-    SessionTokens, SupabaseRemote,
+    self as svc_sync, DeviceKeyStore, KeyringDeviceKeyStore, KeyringSessionStore, RemoteStore,
+    SessionStore, SessionTokens, SupabaseRemote,
 };
 
-/// Restaure la clé mémorisée opt-in pour ce couple vault + compte, si la
+/// Restaure la clé de l'appareil pour ce couple vault + compte, si la
 /// session présente sur cette machine appartient bien à ce compte.
-/// Rend `(déverrouillé, mémorisé)`. Sans session du bon compte, la clé
+/// Rend `(en mémoire, sur l'appareil)`. Sans session du bon compte, la clé
 /// seule ne déverrouille rien. L'empreinte des enveloppes est validée
 /// avant tout échange (`sync_encryption_status`, `sync_now`) : ici, au
-/// statut, on déverrouille localement sans réseau.
-fn restore_remembered_key(
+/// statut, on restaure localement sans réseau — c'est aussi ce qui rend
+/// le verrouillage de confidentialité temporaire par conception.
+fn restore_device_key(
     state: &AppState,
     binding: &SyncBinding,
     session: Option<&SessionTokens>,
@@ -65,25 +69,25 @@ fn restore_remembered_key(
     let Some(user_id) = binding.user_id.as_deref() else {
         return Ok((false, false));
     };
-    if let Some((_, remembered)) = state.encryption_remembered_state(&binding.vault_id, user_id)? {
-        return Ok((true, remembered));
+    let on_device = KeyringDeviceKeyStore.load(&binding.vault_id, user_id)?;
+    if state.encryption_key(&binding.vault_id, user_id)?.is_some() {
+        return Ok((true, on_device.is_some()));
     }
     let Some(session) = session else {
-        return Ok((false, false));
+        return Ok((false, on_device.is_some()));
     };
     if session.user_id != user_id {
         // Session d'un autre compte que la liaison : jamais de
         // déverrouillage croisé.
-        return Ok((false, false));
+        return Ok((false, on_device.is_some()));
     }
-    match KeyringDeviceKeyStore.load(&binding.vault_id, user_id)? {
-        Some(remembered) => {
+    match on_device {
+        Some(device) => {
             state.set_encryption_key(
                 binding.vault_id.clone(),
                 user_id.to_string(),
-                remembered.key,
-                Some(remembered.key_record_fingerprint),
-                true,
+                device.key,
+                Some(device.key_record_fingerprint),
             )?;
             Ok((true, true))
         }
@@ -91,12 +95,10 @@ fn restore_remembered_key(
     }
 }
 
-/// Supprime la clé mémorisée des couples connus : liaison courante et/ou
-/// clé en mémoire. Idempotent.
-fn forget_remembered_keys(
-    state: &AppState,
-    binding: Option<&SyncBinding>,
-) -> Result<(), DayaliError> {
+/// Supprime la clé d'appareil des couples connus : liaison courante et/ou
+/// clé en mémoire. Efface aussi la mémoire et l'appairage en attente.
+/// Idempotent.
+fn forget_device_keys(state: &AppState, binding: Option<&SyncBinding>) -> Result<(), DayaliError> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     if let Some(binding) = binding {
         if let Some(user_id) = &binding.user_id {
@@ -111,10 +113,12 @@ fn forget_remembered_keys(
     for (vault_id, user_id) in pairs {
         KeyringDeviceKeyStore.delete(&vault_id, &user_id)?;
     }
-    Ok(())
+    state.clear_encryption_key()?;
+    state.clear_pending_pairing()
 }
 
-/// État de la liaison pour l'UI.
+/// État de la liaison pour l'UI. Restaure la clé de l'appareil au passage
+/// (redéverrouillage automatique après un verrouillage de confidentialité).
 #[tauri::command(async)]
 pub fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> {
     let (root, _) = super::vault_ids(&state)?;
@@ -123,17 +127,15 @@ pub fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError
         Some(binding) if binding.linked => KeyringSessionStore.load(&binding.vault_id)?,
         _ => None,
     };
-    let (encryption_unlocked, encryption_remembered) = match &binding {
-        Some(binding) if binding.linked => {
-            restore_remembered_key(&state, binding, session.as_ref())?
-        }
+    let (encryption_unlocked, encryption_on_device) = match &binding {
+        Some(binding) if binding.linked => restore_device_key(&state, binding, session.as_ref())?,
         _ => (false, false),
     };
     Ok(svc_sync::status_of(
         binding.as_ref(),
         session.is_some(),
         encryption_unlocked,
-        encryption_remembered,
+        encryption_on_device,
     ))
 }
 
@@ -177,177 +179,397 @@ async fn authenticated_remote(binding: &SyncBinding) -> Result<SupabaseRemote, D
     SupabaseRemote::from_binding(binding, tokens.access_token.clone())
 }
 
-/// Longueur minimale de la phrase de passe, comme la PWA.
-const MIN_PASSPHRASE_LENGTH: usize = 10;
-
-fn check_passphrase_length(passphrase: &str) -> Result<(), DayaliError> {
-    if passphrase.chars().count() < MIN_PASSPHRASE_LENGTH {
-        return Err(DayaliError::schema_invalid(
-            "/passphrase",
-            format!("phrase de passe trop courte : {MIN_PASSPHRASE_LENGTH} caractères minimum"),
+/// État du chiffrement validé contre le serveur, plus l'enregistrement
+/// courant. Une clé d'appareil ou en mémoire dont l'empreinte ne
+/// correspond plus aux enveloppes (clés recréées, secours régénéré
+/// ailleurs, enregistrement disparu) est invalidée explicitement : état
+/// `pairing-required` / `legacy-transition` / `not-configured`, jamais
+/// « prêt » en silence. Sinon, la clé de l'appareil est restaurée en
+/// mémoire.
+async fn validated_encryption_state(
+    state: &AppState,
+    binding: &SyncBinding,
+    remote: &SupabaseRemote,
+) -> Result<(SyncEncryptionStatus, Option<dayali_crypto::KeyRecord>), DayaliError> {
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    let record = remote.fetch_key_record().await?;
+    let Some(record) = record else {
+        forget_device_keys(state, Some(binding))?;
+        return Ok((SyncEncryptionStatus::new("not-configured", false), None));
+    };
+    let legacy = svc_sync::has_legacy_envelope(&record);
+    let fingerprint = svc_sync::key_record_fingerprint(&record);
+    // Clé déjà en mémoire : elle ne vaut que si son empreinte correspond.
+    if let Some(known) = state.encryption_fingerprint(&binding.vault_id, &user_id)? {
+        if known.as_deref() == Some(fingerprint.as_str()) {
+            return Ok((SyncEncryptionStatus::new("ready", legacy), Some(record)));
+        }
+        forget_device_keys(state, Some(binding))?;
+        return Ok((
+            SyncEncryptionStatus::new(
+                svc_sync::encryption_state_name(Some(&record), false),
+                legacy,
+            ),
+            Some(record),
         ));
     }
-    Ok(())
-}
-
-/// État du chiffrement E2E : `not-configured` (premier appareil), `locked`
-/// ou `unlocked`. Valide l'empreinte des enveloppes courantes : une clé
-/// mémorisée périmée (phrase changée sur un autre appareil, clés recréées,
-/// enregistrement disparu) est supprimée et l'état redevient verrouillé /
-/// non configuré, jamais « déverrouillé » en silence.
-#[tauri::command(async)]
-pub async fn sync_encryption_status(
-    state: State<'_, AppState>,
-) -> Result<SyncEncryptionStatus, DayaliError> {
-    let (_, binding) = active_binding(&state)?;
-    let user_id = binding.user_id.clone().unwrap_or_default();
-    let remote = authenticated_remote(&binding).await?;
-    let current_fingerprint = svc_sync::current_key_record_fingerprint(&remote).await?;
-    let Some(current_fingerprint) = current_fingerprint else {
-        // Plus d'enregistrement de clés côté serveur : toute clé
-        // mémorisée ou en mémoire pour ce couple est périmée.
-        forget_remembered_keys(&state, Some(&binding))?;
-        state.clear_encryption_key()?;
-        return Ok(SyncEncryptionStatus {
-            state: "not-configured".to_string(),
-        });
-    };
-    if let Some((fingerprint, _)) =
-        state.encryption_remembered_state(&binding.vault_id, &user_id)?
-    {
-        if fingerprint.as_deref() == Some(current_fingerprint.as_str()) {
-            return Ok(SyncEncryptionStatus {
-                state: "unlocked".to_string(),
-            });
-        }
-        // Enveloppes modifiées depuis le déverrouillage : invalider.
-        forget_remembered_keys(&state, Some(&binding))?;
-        state.clear_encryption_key()?;
-        return Ok(SyncEncryptionStatus {
-            state: "locked".to_string(),
-        });
-    }
-    // Pas encore déverrouillé en mémoire : tenter la restauration opt-in,
-    // seulement si l'empreinte mémorisée correspond aux enveloppes.
+    // Sinon, restauration depuis l'appareil si l'empreinte correspond et
+    // que la session de ce compte est présente.
     let session = KeyringSessionStore.load(&binding.vault_id)?;
-    let (unlocked, _) = restore_remembered_key(&state, &binding, session.as_ref())?;
-    if unlocked {
-        let (fingerprint, _) = state
-            .encryption_remembered_state(&binding.vault_id, &user_id)?
-            .unwrap_or((None, false));
-        if fingerprint.as_deref() == Some(current_fingerprint.as_str()) {
-            return Ok(SyncEncryptionStatus {
-                state: "unlocked".to_string(),
-            });
+    if session
+        .as_ref()
+        .is_some_and(|tokens| tokens.user_id == user_id)
+    {
+        if let Some(device) = KeyringDeviceKeyStore.load(&binding.vault_id, &user_id)? {
+            if device.key_record_fingerprint == fingerprint {
+                state.set_encryption_key(
+                    binding.vault_id.clone(),
+                    user_id,
+                    device.key,
+                    Some(fingerprint),
+                )?;
+                return Ok((SyncEncryptionStatus::new("ready", legacy), Some(record)));
+            }
+            // Empreinte périmée : invalider plutôt que restaurer.
+            KeyringDeviceKeyStore.delete(&binding.vault_id, &user_id)?;
         }
-        forget_remembered_keys(&state, Some(&binding))?;
-        state.clear_encryption_key()?;
     }
-    Ok(SyncEncryptionStatus {
-        state: "locked".to_string(),
-    })
+    Ok((
+        SyncEncryptionStatus::new(
+            svc_sync::encryption_state_name(Some(&record), false),
+            legacy,
+        ),
+        Some(record),
+    ))
 }
 
-/// Applique le choix opt-in après un déverrouillage manuel réussi, puis
-/// enregistre la clé en mémoire. Un échec trousseau lève avant tout
-/// déverrouillage affiché : l'utilisateur peut décocher et réessayer.
-fn finish_unlock(
+/// Enregistre une clé obtenue (création, appairage, récupération,
+/// transition) : mémoire d'abord, puis trousseau de l'appareil — toujours,
+/// sans opt-in. Si le trousseau échoue, l'erreur est explicite et la clé
+/// reste en mémoire pour la session (régénérer le secours / réappairer
+/// restera possible, jamais d'enfermement silencieux).
+fn finish_with_key(
     state: &AppState,
     binding: &SyncBinding,
     key: dayali_crypto::DataKey,
     record: &dayali_crypto::KeyRecord,
-    remember_on_device: bool,
 ) -> Result<(), DayaliError> {
     let user_id = binding.user_id.clone().unwrap_or_default();
-    svc_sync::remember_or_forget(
+    state.set_encryption_key(
+        binding.vault_id.clone(),
+        user_id.clone(),
+        key.clone(),
+        Some(svc_sync::key_record_fingerprint(record)),
+    )?;
+    svc_sync::store_device_key(
         &KeyringDeviceKeyStore,
         &binding.vault_id,
         &user_id,
         &key,
         record,
-        remember_on_device,
-    )?;
-    state.set_encryption_key(
-        binding.vault_id.clone(),
-        user_id,
-        key,
-        Some(svc_sync::key_record_fingerprint(record)),
-        remember_on_device,
     )
 }
 
-/// Configuration initiale du chiffrement (premier appareil = bureau) :
-/// génère clé + phrase de secours, crée l'enregistrement `user_keys`,
-/// déverrouille. La phrase de secours n'est rendue qu'ici, une seule fois.
-/// `remember_on_device` : opt-in « Rester déverrouillé sur cet appareil ».
+/// État du chiffrement E2E sur cet appareil : `not-configured`,
+/// `pairing-required`, `legacy-transition` ou `ready`.
+#[tauri::command(async)]
+pub async fn sync_encryption_status(
+    state: State<'_, AppState>,
+) -> Result<SyncEncryptionStatus, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let remote = authenticated_remote(&binding).await?;
+    let (status, _) = validated_encryption_state(&state, &binding, &remote).await?;
+    Ok(status)
+}
+
+/// Configuration initiale (premier appareil) : génération automatique de
+/// la clé, enregistrement serveur v2 (seul filet : la phrase de secours,
+/// rendue une seule fois), clé stockée sur cet appareil. Refus si un
+/// enregistrement existe déjà.
 #[tauri::command(async)]
 pub async fn sync_setup_encryption(
     state: State<'_, AppState>,
-    passphrase: String,
-    remember_on_device: bool,
 ) -> Result<SyncEncryptionSetup, DayaliError> {
-    check_passphrase_length(&passphrase)?;
     let (_, binding) = active_binding(&state)?;
     let remote = authenticated_remote(&binding).await?;
-    let (key, recovery_phrase, record) = svc_sync::setup_encryption(&remote, &passphrase).await?;
-    finish_unlock(&state, &binding, key, &record, remember_on_device)?;
+    let (key, recovery_phrase, record) = svc_sync::setup_encryption(&remote).await?;
+    finish_with_key(&state, &binding, key, &record).map_err(|error| {
+        DayaliError::new(
+            error.code,
+            format!(
+                "clés créées, mais stockage sur cet appareil impossible ({}) : la clé reste en mémoire pour cette session, régénérez la phrase de secours dans Réglages → Synchronisation",
+                error.message
+            ),
+        )
+    })?;
     Ok(SyncEncryptionSetup { recovery_phrase })
 }
 
-/// Déverrouille le chiffrement avec la phrase de passe.
-/// `remember_on_device` : opt-in « Rester déverrouillé sur cet appareil ».
+/// Nouvel appareil : crée une session d'appairage (code court, chaîne QR,
+/// empreinte, 5 minutes). Le secret éphémère reste en mémoire.
 #[tauri::command(async)]
-pub async fn sync_unlock(
+pub async fn sync_pairing_start(
     state: State<'_, AppState>,
-    passphrase: String,
-    remember_on_device: bool,
-) -> Result<SyncEncryptionStatus, DayaliError> {
+) -> Result<SyncPairingStart, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    let remote = authenticated_remote(&binding).await?;
+    let (status, _) = validated_encryption_state(&state, &binding, &remote).await?;
+    match status.state.as_str() {
+        "ready" => {
+            return Err(DayaliError::new(
+                ErrorCode::Conflict,
+                "cet appareil possède déjà la clé de chiffrement : l'appairage sert à ajouter un autre appareil",
+            ));
+        }
+        "not-configured" => {
+            return Err(DayaliError::new(
+                ErrorCode::Unauthorized,
+                "aucun enregistrement de clés pour ce compte : activez le chiffrement sur ce premier appareil",
+            ));
+        }
+        _ => {}
+    }
+    let outcome =
+        svc_sync::pairing_start(&remote, &user_id, &state.profile.name, Utc::now()).await?;
+    let start = SyncPairingStart {
+        session_id: outcome.session_id.clone(),
+        code: outcome.code,
+        qr_payload: outcome.qr_payload,
+        fingerprint: outcome.fingerprint,
+        expires_at: outcome.expires_at.clone(),
+    };
+    state.set_pending_pairing(PendingPairing {
+        vault_id: binding.vault_id.clone(),
+        user_id,
+        session_id: outcome.session_id,
+        public_key: outcome.public_key,
+        secret: outcome.secret,
+        expires_at: outcome.expires_at,
+    })?;
+    Ok(start)
+}
+
+/// Nouvel appareil : interroge la session d'appairage. Approuvée = clé
+/// déchiffrée, stockée sur cet appareil, session marquée récupérée.
+#[tauri::command(async)]
+pub async fn sync_pairing_poll(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SyncPairingPoll, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    let pending = state.take_pending_pairing(&session_id)?.ok_or_else(|| {
+        DayaliError::new(
+            ErrorCode::NotFound,
+            "session d'appairage inconnue sur cet appareil : générez un nouveau code",
+        )
+    })?;
+    if pending.vault_id != binding.vault_id || pending.user_id != user_id {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "session d'appairage d'un autre vault ou compte : générez un nouveau code",
+        ));
+    }
+    let remote = authenticated_remote(&binding).await?;
+    let outcome =
+        svc_sync::pairing_poll(&remote, &pending.secret, &session_id, &user_id, Utc::now()).await;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // Erreur transitoire possible : garder le secret pour réessayer.
+            state.set_pending_pairing(pending)?;
+            return Err(error);
+        }
+    };
+    match outcome.state {
+        "pending" => {
+            state.set_pending_pairing(pending)?;
+            Ok(SyncPairingPoll {
+                state: "pending".to_string(),
+            })
+        }
+        "approved" => {
+            let (Some(key), Some(record)) = (outcome.key, outcome.record) else {
+                state.set_pending_pairing(pending)?;
+                return Err(DayaliError::internal(
+                    "appairage approuvé sans clé déchiffrée",
+                ));
+            };
+            // Stocker d'abord : si le trousseau échoue, la charge scellée
+            // reste dans le relais et un nouvel interrogatoire réessaiera.
+            if let Err(error) = finish_with_key(&state, &binding, key, &record) {
+                state.set_pending_pairing(pending)?;
+                return Err(error);
+            }
+            // Marquer récupérée et effacer la charge. Un échec ici n'invalide
+            // pas la clé stockée : la charge expire d'elle-même (5 minutes)
+            // et un nouvel interrogatoire réécrirait la même clé.
+            let _ = svc_sync::pairing_claim(&remote, &session_id).await;
+            Ok(SyncPairingPoll {
+                state: "approved".to_string(),
+            })
+        }
+        other => Ok(SyncPairingPoll {
+            state: other.to_string(),
+        }),
+    }
+}
+
+/// Exige une clé prête sur cet appareil (appareil approbateur) et la rend.
+async fn require_ready_key(
+    state: &AppState,
+    binding: &SyncBinding,
+    remote: &SupabaseRemote,
+) -> Result<dayali_crypto::DataKey, DayaliError> {
+    let (status, _) = validated_encryption_state(state, binding, remote).await?;
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    if status.state != "ready" {
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "cet appareil ne possède pas la clé : seul un appareil déverrouillé peut approuver un appairage",
+        ));
+    }
+    state
+        .encryption_key(&binding.vault_id, &user_id)?
+        .ok_or_else(|| DayaliError::internal("clé prête introuvable en mémoire"))
+}
+
+/// Appareil déverrouillé : retrouve une session d'appairage par code court
+/// saisi ou chaîne QR collée, pour confirmation avant approbation.
+#[tauri::command(async)]
+pub async fn sync_pairing_lookup(
+    state: State<'_, AppState>,
+    code_or_qr: String,
+) -> Result<SyncPairingLookup, DayaliError> {
     let (_, binding) = active_binding(&state)?;
     let remote = authenticated_remote(&binding).await?;
-    let (key, record) = svc_sync::unlock_with_passphrase(&remote, &passphrase).await?;
-    finish_unlock(&state, &binding, key, &record, remember_on_device)?;
-    Ok(SyncEncryptionStatus {
-        state: "unlocked".to_string(),
+    require_ready_key(&state, &binding, &remote).await?;
+    let row = svc_sync::pairing_lookup(&remote, &code_or_qr, Utc::now()).await?;
+    Ok(SyncPairingLookup {
+        fingerprint: svc_sync::pairing_crypto::fingerprint(&row.public_key)
+            .map_err(svc_sync::crypto_error)?,
+        session_id: row.id,
+        device_label: row
+            .device_label
+            .unwrap_or_else(|| "Appareil inconnu".to_string()),
+        expires_at: row.expires_at,
     })
 }
 
-/// Déverrouille avec la phrase de secours (12 mots), avec nouvelle phrase
-/// de passe optionnelle (ré-enveloppement de l'enveloppe phrase de passe).
-/// La clé mémorisée éventuelle est réécrite avec l'empreinte des
-/// enveloppes après ré-enveloppement, ou supprimée si l'opt-in est décoché.
+/// Appareil déverrouillé : approuve la session (clé scellée déposée dans
+/// le relais). Refuse expirée ou déjà approuvée.
 #[tauri::command(async)]
-pub async fn sync_unlock_recovery(
+pub async fn sync_pairing_approve(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SyncEncryptionStatus, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    let remote = authenticated_remote(&binding).await?;
+    let key = require_ready_key(&state, &binding, &remote).await?;
+    svc_sync::pairing_approve(&remote, &key, &session_id, &user_id, Utc::now()).await?;
+    let (status, _) = validated_encryption_state(&state, &binding, &remote).await?;
+    Ok(status)
+}
+
+/// Récupération par la phrase de secours (12 mots) : clé stockée sur cet
+/// appareil. Erreur explicite si la phrase est mauvaise.
+#[tauri::command(async)]
+pub async fn sync_recover_with_phrase(
     state: State<'_, AppState>,
     phrase: String,
-    new_passphrase: Option<String>,
-    remember_on_device: bool,
 ) -> Result<SyncEncryptionStatus, DayaliError> {
-    if let Some(new_passphrase) = &new_passphrase {
-        check_passphrase_length(new_passphrase)?;
-    }
     let (_, binding) = active_binding(&state)?;
     let remote = authenticated_remote(&binding).await?;
-    let (key, record) =
-        svc_sync::unlock_with_recovery(&remote, &phrase, new_passphrase.as_deref()).await?;
-    finish_unlock(&state, &binding, key, &record, remember_on_device)?;
-    Ok(SyncEncryptionStatus {
-        state: "unlocked".to_string(),
-    })
+    let (key, record) = svc_sync::recover_with_phrase(&remote, &phrase).await?;
+    finish_with_key(&state, &binding, key, &record)?;
+    Ok(SyncEncryptionStatus::new(
+        "ready",
+        svc_sync::has_legacy_envelope(&record),
+    ))
 }
 
-/// Verrouille le chiffrement : clé effacée de la mémoire **et** entrée
-/// trousseau de l'opt-in supprimée. La session et la liaison ne bougent
-/// pas. Si la suppression trousseau échoue, la mémoire est quand même
-/// effacée et l'erreur est rendue explicitement.
+/// Régénère la phrase de secours (nouvelle enveloppe serveur), rendue une
+/// seule fois. L'empreinte de la clé d'appareil est réécrite ; les autres
+/// appareils devront être réappairés ou récupérés avec la nouvelle phrase.
+#[tauri::command(async)]
+pub async fn sync_regenerate_recovery(
+    state: State<'_, AppState>,
+) -> Result<SyncEncryptionSetup, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let remote = authenticated_remote(&binding).await?;
+    let key = require_ready_key(&state, &binding, &remote).await?;
+    let (recovery_phrase, record) = svc_sync::regenerate_recovery(&remote, &key).await?;
+    finish_with_key(&state, &binding, key, &record)?;
+    Ok(SyncEncryptionSetup { recovery_phrase })
+}
+
+/// Transition legacy : ancienne phrase de passe une dernière fois, clé
+/// stockée sur cet appareil, enveloppe serveur supprimée (v2). Échec de
+/// suppression = état prêt + avertissement, jamais d'enfermement.
+#[tauri::command(async)]
+pub async fn sync_transition_legacy(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<SyncEncryptionStatus, DayaliError> {
+    let (_, binding) = active_binding(&state)?;
+    let remote = authenticated_remote(&binding).await?;
+    let outcome = svc_sync::transition_legacy(&remote, &passphrase).await?;
+    let legacy = svc_sync::has_legacy_envelope(&outcome.record);
+    finish_with_key(&state, &binding, outcome.key, &outcome.record)?;
+    let mut status = SyncEncryptionStatus::new("ready", legacy);
+    status.warning = outcome.warning;
+    Ok(status)
+}
+
+/// Retire cet appareil : clé supprimée du trousseau et de la mémoire,
+/// appairage en attente effacé. Session et liaison inchangées ; il faudra
+/// réappairer ou récupérer pour resynchroniser.
+#[tauri::command(async)]
+pub fn sync_remove_device(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> {
+    let (root, _) = super::vault_ids(&state)?;
+    let binding = svc_sync::read_binding(&root)?;
+    forget_device_keys(&state, binding.as_ref())?;
+    let session_present = match &binding {
+        Some(binding) if binding.linked => KeyringSessionStore.load(&binding.vault_id)?.is_some(),
+        _ => false,
+    };
+    Ok(svc_sync::status_of(
+        binding.as_ref(),
+        session_present,
+        false,
+        false,
+    ))
+}
+
+/// Verrouillage de confidentialité : clé effacée de la mémoire, conservée
+/// sur l'appareil. Le statut rendu ne la restaure pas ; le prochain statut
+/// ou la prochaine synchronisation la restaurera sans secret.
 #[tauri::command(async)]
 pub fn sync_lock(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> {
-    let binding = super::vault_ids(&state)
-        .ok()
-        .and_then(|(root, _)| svc_sync::read_binding(&root).ok().flatten());
-    let forget_result = forget_remembered_keys(&state, binding.as_ref());
+    let (root, _) = super::vault_ids(&state)?;
+    let binding = svc_sync::read_binding(&root)?;
     state.clear_encryption_key()?;
-    forget_result?;
-    sync_status(state)
+    let (session_present, on_device) = match &binding {
+        Some(binding) if binding.linked => {
+            let session_present = KeyringSessionStore.load(&binding.vault_id)?.is_some();
+            let on_device = match binding.user_id.as_deref() {
+                Some(user_id) => KeyringDeviceKeyStore
+                    .load(&binding.vault_id, user_id)?
+                    .is_some(),
+                None => false,
+            };
+            (session_present, on_device)
+        }
+        _ => (false, false),
+    };
+    Ok(svc_sync::status_of(
+        binding.as_ref(),
+        session_present,
+        false,
+        on_device,
+    ))
 }
 
 /// Lie le vault à un projet Supabase et à un compte utilisateur.
@@ -355,8 +577,8 @@ pub fn sync_lock(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> 
 /// La session retournée par GoTrue est enregistrée dans le trousseau du
 /// système de **cette** machine ; le vault ne stocke que l'identifiant
 /// utilisateur (voir `docs/DAYALI-COMPAGNON.md` §3.3). Reconnexion au même
-/// compte : l'opt-in appareil survit et redéverrouille. Reconnexion à un
-/// autre compte : la clé mémorisée de l'ancien compte est supprimée.
+/// compte : la clé d'appareil survit et redéverrouille. Reconnexion à un
+/// autre compte : la clé d'appareil de l'ancien compte est supprimée.
 #[tauri::command(async)]
 pub async fn sync_link(
     state: State<'_, AppState>,
@@ -397,18 +619,20 @@ pub async fn sync_link(
         .as_ref()
         .map(|binding| binding.vault_id.clone())
         .unwrap_or_else(|| Uuid::now_v7().to_string());
-    // Autre compte que la liaison précédente : supprimer sa clé mémorisée
-    // avant d'écraser la liaison. Même compte : l'opt-in survit.
+    // Autre compte que la liaison précédente : supprimer sa clé d'appareil
+    // avant d'écraser la liaison. Même compte : la clé survit.
     if let Some(previous) = &existing {
         if let Some(previous_user_id) = &previous.user_id {
             if previous_user_id != &tokens.user_id {
                 KeyringDeviceKeyStore.delete(&previous.vault_id, previous_user_id)?;
+                state.clear_pending_pairing()?;
             }
         }
     }
     if let Some((memory_vault_id, memory_user_id)) = state.unlocked_encryption_pair()? {
         if memory_user_id != tokens.user_id {
             KeyringDeviceKeyStore.delete(&memory_vault_id, &memory_user_id)?;
+            state.clear_pending_pairing()?;
         }
     }
     let binding = SyncBinding {
@@ -434,18 +658,18 @@ pub async fn sync_link(
     let expected = svc_sync::binding_hash(&root)?;
     svc_sync::write_binding(&root, &binding, expected.as_deref(), Utc::now())?;
     // Nouvelle liaison (ou reconnexion) : la clé mémoire repart de zéro,
-    // puis l'opt-in du même compte redéverrouille immédiatement s'il existe.
+    // puis la clé d'appareil du même compte redéverrouille immédiatement.
     state.clear_encryption_key()?;
-    let (unlocked, remembered) = restore_remembered_key(&state, &binding, Some(&tokens))?;
+    let (unlocked, on_device) = restore_device_key(&state, &binding, Some(&tokens))?;
     Ok(svc_sync::status_of(
         Some(&binding),
         true,
         unlocked,
-        remembered,
+        on_device,
     ))
 }
 
-/// Délie le vault : session et clé mémorisée du trousseau effacées,
+/// Délie le vault : session et clé d'appareil du trousseau effacées,
 /// liaison marquée déliée (curseurs et `vaultId` conservés pour une
 /// re-liaison).
 ///
@@ -456,17 +680,14 @@ pub fn sync_unlink(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError
     let _guard = state.lock_writes()?;
     let (root, _) = super::vault_ids(&state)?;
     let Some(mut binding) = svc_sync::read_binding(&root)? else {
-        forget_remembered_keys(&state, None)?;
-        state.clear_encryption_key()?;
+        forget_device_keys(&state, None)?;
         return Ok(svc_sync::status_of(None, false, false, false));
     };
     if !binding.linked {
-        forget_remembered_keys(&state, Some(&binding))?;
-        state.clear_encryption_key()?;
+        forget_device_keys(&state, Some(&binding))?;
         return Ok(svc_sync::status_of(Some(&binding), false, false, false));
     }
-    forget_remembered_keys(&state, Some(&binding))?;
-    state.clear_encryption_key()?;
+    forget_device_keys(&state, Some(&binding))?;
     KeyringSessionStore.delete(&binding.vault_id)?;
     binding.linked = false;
     binding.supabase_url = None;
@@ -479,10 +700,10 @@ pub fn sync_unlink(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError
 
 /// Échange complet : pull puis push des rappels (voir `services::sync`).
 ///
-/// Exige une liaison active, une session sur cette machine **et** le
-/// chiffrement déverrouillé (mémoire, ou opt-in appareil restauré). Le
-/// refus « verrouillé » tombe avant tout appel réseau : aucun titre ne
-/// part en clair, jamais. Si le jeton d'accès est expiré, il est renouvelé
+/// Exige une liaison active, une session sur cette machine **et** la clé
+/// sur cet appareil (restaurée automatiquement si besoin). Le refus « clé
+/// absente » tombe avant tout échange de contenu : aucun titre ne part en
+/// clair, jamais. Si le jeton d'accès est expiré, il est renouvelé
 /// (refresh) et la nouvelle session est enregistrée au trousseau avant
 /// l'échange. L'empreinte des enveloppes est revérifiée avant l'échange.
 #[tauri::command(async)]
@@ -501,33 +722,29 @@ pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, DayaliEr
         ));
     }
     let user_id = binding.user_id.clone().unwrap_or_default();
+    // Restauration automatique locale ; sans clé sur cet appareil, refus
+    // avant tout appel réseau : aucun titre ne part en clair, jamais.
+    let session = KeyringSessionStore.load(&binding.vault_id)?;
+    restore_device_key(&state, &binding, session.as_ref())?;
     if state.encryption_key(&binding.vault_id, &user_id)?.is_none() {
-        let session = KeyringSessionStore.load(&binding.vault_id)?;
-        restore_remembered_key(&state, &binding, session.as_ref())?;
+        return Err(DayaliError::new(
+            ErrorCode::Unauthorized,
+            "clé de chiffrement absente de cet appareil : appairez-le depuis un appareil déverrouillé, utilisez votre phrase de secours ou faites la transition dans Réglages → Synchronisation avant de synchroniser (aucun envoi en clair)",
+        ));
     }
+    let remote = authenticated_remote(&binding).await?;
+    // Validation d'empreinte avant tout échange de contenu : enveloppes
+    // modifiées depuis l'obtention de la clé = invalidation explicite.
+    let (status, _) = validated_encryption_state(&state, &binding, &remote).await?;
     let Some(key) = state.encryption_key(&binding.vault_id, &user_id)? else {
         return Err(DayaliError::new(
             ErrorCode::Unauthorized,
-            "chiffrement verrouillé : déverrouillez avec votre phrase de passe dans Réglages → Synchronisation avant de synchroniser (aucun envoi en clair)",
+            format!(
+                "clés de chiffrement modifiées sur un autre appareil (état : {}) : réappairez cet appareil ou récupérez la clé avec la phrase de secours dans Réglages → Synchronisation",
+                status.state
+            ),
         ));
     };
-    let remote = authenticated_remote(&binding).await?;
-    // Enveloppes modifiées depuis le déverrouillage (phrase changée sur un
-    // autre appareil, clés recréées) : invalider plutôt qu'échanger avec
-    // une clé périmée.
-    if let Some((fingerprint, _)) =
-        state.encryption_remembered_state(&binding.vault_id, &user_id)?
-    {
-        let current = svc_sync::current_key_record_fingerprint(&remote).await?;
-        if current.as_deref() != fingerprint.as_deref() {
-            forget_remembered_keys(&state, Some(&binding))?;
-            state.clear_encryption_key()?;
-            return Err(DayaliError::new(
-                ErrorCode::Unauthorized,
-                "clés de chiffrement modifiées sur un autre appareil : déverrouillez de nouveau avec votre phrase de passe dans Réglages → Synchronisation",
-            ));
-        }
-    }
     let expected = svc_sync::binding_hash(&root)?;
     let report = svc_sync::sync_once(
         &root,

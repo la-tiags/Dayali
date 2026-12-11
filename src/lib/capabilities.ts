@@ -23,15 +23,32 @@ export function isWebShell(): boolean {
 }
 
 /**
- * Actions de session de la coquille web (verrouiller, se déconnecter) :
- * elles n'existent pas dans l'interface bureau, la coquille companion les
- * enregistre au déverrouillage et les retire au démontage. L'écran Réglages
- * les expose dans une section « Session » quand elles sont présentes —
- * remplace l'ancienne barre flottante de la coquille (tranche responsive).
+ * Actions de session de la coquille web : elles n'existent pas dans
+ * l'interface bureau, la coquille companion les enregistre au
+ * déverrouillage et les retire au démontage. L'écran Réglages les expose
+ * dans une section « Session » quand elles sont présentes — remplace
+ * l'ancienne barre flottante de la coquille (tranche responsive).
+ *
+ * Modèle de clés actuel (plus de phrase de passe, clé stockée sur
+ * l'appareil) :
+ * - `onLock` : verrouillage de confidentialité — efface la mémoire de la
+ *   page, conserve la clé sur l'appareil, redéverrouillage sans secret ;
+ * - `onRemoveDevice` : retire cet appareil — supprime la clé locale, le
+ *   retour exigera un appairage ou la phrase de secours ;
+ * - `onApprovePairing` : ouvre l'écran d'approbation d'un nouvel appareil
+ *   (scan QR ou saisie du code court, confirmation avant envoi) ;
+ * - `onSignOut` : ferme la session du compte et supprime la clé locale.
  */
 export interface WebShellActions {
   onLock: () => void;
   onSignOut: () => void;
+  /**
+   * Fournies par la coquille web actuelle ; optionnelles dans le type pour
+   * qu'un enregistrement plus ancien n'affiche que les actions présentes
+   * (l'écran Réglages les lit de façon tolérante).
+   */
+  onRemoveDevice?: () => void;
+  onApprovePairing?: () => void;
 }
 
 let webShellActions: WebShellActions | null = null;

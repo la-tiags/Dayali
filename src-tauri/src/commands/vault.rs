@@ -11,10 +11,11 @@ use crate::models::common::VaultInfo;
 use crate::services::sync::{self as svc_sync, DeviceKeyStore, KeyringDeviceKeyStore};
 use crate::services::vault;
 
-/// Changement ou fermeture explicite de vault : la clé mémorisée opt-in
-/// « Rester déverrouillé sur cet appareil » du vault quitté est supprimée
-/// du trousseau (§12.11), et la clé mémoire effacée. Rouvrir le **même**
-/// vault ne supprime rien. Si la liaison du vault quitté est illisible, on
+/// Changement ou fermeture explicite de vault : la clé d'appareil du
+/// vault quitté est supprimée du trousseau, et la clé mémoire effacée
+/// (règles §12.11 conservées dans le nouveau modèle de clés). Rouvrir le **même**
+/// vault ne supprime rien : il faudra réappairer ou récupérer après un
+/// vrai changement. Si la liaison du vault quitté est illisible, on
 /// ne peut pas identifier le compte : la mémoire est effacée et le
 /// changement/fermeture procède quand même (ne pas piéger l'utilisateur
 /// dans un vault corrompu).
@@ -77,10 +78,10 @@ pub fn vault_create(
     Ok(info)
 }
 
-/// Ferme le vault actif. Supprime aussi la clé mémorisée opt-in de ce
-/// vault : fermer explicitement, c'est révoquer « rester déverrouillé »
-/// pour ce vault sur cette machine (quitter l'app sans fermer le vault
-/// conserve l'opt-in pour le prochain lancement).
+/// Ferme le vault actif. Supprime aussi la clé d'appareil de ce vault :
+/// fermer explicitement, c'est retirer cet appareil pour ce vault
+/// (quitter l'app sans fermer le vault conserve la clé pour le prochain
+/// lancement).
 #[tauri::command(async)]
 pub fn vault_close(state: State<'_, AppState>) -> Result<(), DayaliError> {
     let _guard = state.lock_writes()?;

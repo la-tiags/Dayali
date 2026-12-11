@@ -2,20 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
   AAD,
   createKeyRecord,
+  createKeyRecordWithoutPassphrase,
   decryptText,
   encryptText,
   generateDataKey,
   generateRecoveryPhrase,
   importDataKey,
+  isEncrypted,
   isNonExtractableDataKey,
   type KdfParams,
-  rewrapWithPassphrase,
+  type KeyRecord,
+  keyRecordFingerprint,
+  rewrapWithRecovery,
 } from "./crypto";
 import {
   createDeviceKeyManager,
   createIndexedDbDeviceKeyStore,
   type DeviceKeyStore,
   type StoredDeviceKey,
+  type StoredDeviceKeyV1,
+  type StoredDeviceKeyV2,
 } from "./device-key";
 
 const TEST_KDF: KdfParams = {
@@ -54,28 +60,43 @@ class MemoryStore implements DeviceKeyStore {
 async function fixture() {
   const rawDataKey = generateDataKey();
   const { entropy } = generateRecoveryPhrase();
-  const record = await createKeyRecord(rawDataKey, PASSPHRASE, entropy, TEST_KDF);
+  const record = await createKeyRecordWithoutPassphrase(rawDataKey, entropy, TEST_KDF);
   const store = new MemoryStore();
   const manager = createDeviceKeyManager(store, () => new Date("2026-12-11T12:00:00.000Z"));
   return { rawDataKey, record, store, manager };
 }
 
-describe("clé d'appareil opt-in (device-key)", () => {
-  it("opt-in coché : stocke une CryptoKey non extractible, restaure et déchiffre", async () => {
+/** Entrée v1 (ancien opt-in) cohérente avec l'enregistrement donné. */
+async function legacyEntry(
+  userId: string,
+  record: KeyRecord,
+  rawDataKey: Uint8Array,
+): Promise<StoredDeviceKeyV1> {
+  const key = await importDataKey(rawDataKey);
+  return {
+    version: 1,
+    userId,
+    keyRecordFingerprint: await keyRecordFingerprint(record),
+    key,
+    check: await encryptText(key, `dayali-device-unlock:${userId}`, AAD.deviceUnlockCheck),
+    createdAt: "2026-12-11T12:00:00.000Z",
+  };
+}
+
+describe("clé d'appareil v2 (toujours stockée, enveloppée)", () => {
+  it("store : enveloppe e1. par clé d'appareil non extractible, restore déchiffre", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
     const storedTitle = await encryptText(rawDataKey, "Secret appareil", AAD.reminderTitle);
 
-    const dataKey = await manager.finishUnlock({
-      userId: USER_A,
-      record,
-      rawDataKey,
-      remember: true,
-    });
+    const dataKey = await manager.store({ userId: USER_A, record, rawDataKey });
     expect(isNonExtractableDataKey(dataKey)).toBe(true);
-    expect(store.entries.size).toBe(1);
-    const entry = store.entries.get(USER_A);
-    expect(entry?.key.extractable).toBe(false);
-    await expect(crypto.subtle.exportKey("raw", entry?.key as CryptoKey)).rejects.toThrow();
+
+    const entry = store.entries.get(USER_A) as StoredDeviceKeyV2;
+    expect(entry.version).toBe(2);
+    expect(entry.wrapKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("raw", entry.wrapKey)).rejects.toThrow();
+    expect(isEncrypted(entry.wrappedDataKey)).toBe(true);
+    expect(entry.wrappedDataKey).not.toContain("Secret");
 
     const restored = await manager.restore({ userId: USER_A, record });
     expect(restored).not.toBeNull();
@@ -85,70 +106,69 @@ describe("clé d'appareil opt-in (device-key)", () => {
     );
   });
 
-  it("opt-in décoché : rien n'est stocké, et une entrée existante est supprimée", async () => {
-    const { rawDataKey, record, store, manager } = await fixture();
+  it("unwrapRawForPairing : octets bruts exacts pour approuver un appairage", async () => {
+    const { rawDataKey, record, manager } = await fixture();
+    await manager.store({ userId: USER_A, record, rawDataKey });
 
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: false });
-    expect(store.entries.size).toBe(0);
-    expect(await manager.restore({ userId: USER_A, record })).toBeNull();
-
-    // Entrée préexistante + déverrouillage manuel case décochée = suppression.
-    const dataKey = await importDataKey(rawDataKey);
-    await manager.remember({ userId: USER_A, record, dataKey });
-    expect(store.entries.size).toBe(1);
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: false });
-    expect(store.entries.size).toBe(0);
+    const raw = await manager.unwrapRawForPairing({ userId: USER_A, record });
+    expect(raw).toEqual(rawDataKey);
   });
 
-  it("isolation par userId : l'autre compte ne bénéficie pas du déverrouillage", async () => {
+  it("unwrapRawForPairing sans clé valide : refus explicite", async () => {
+    const { record, manager } = await fixture();
+    await expect(manager.unwrapRawForPairing({ userId: USER_A, record })).rejects.toThrow(
+      /pas de clé valide/,
+    );
+  });
+
+  it("isolation par userId : l'autre compte ne bénéficie pas de la clé", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
+    await manager.store({ userId: USER_A, record, rawDataKey });
 
     expect(await manager.restore({ userId: USER_B, record })).toBeNull();
-    // L'entrée de A n'a pas été touchée par la tentative de B.
     expect(store.entries.has(USER_A)).toBe(true);
     expect(await manager.restore({ userId: USER_A, record })).not.toBeNull();
   });
 
-  it("forget supprime l'entrée (verrouillage / déconnexion)", async () => {
+  it("forget supprime l'entrée (retrait d'appareil / déconnexion), idempotent", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
+    await manager.store({ userId: USER_A, record, rawDataKey });
     await manager.forget(USER_A);
     expect(store.entries.size).toBe(0);
     expect(await manager.restore({ userId: USER_A, record })).toBeNull();
-    // Idempotent.
     await manager.forget(USER_A);
   });
 
-  it("phrase changée ailleurs : empreinte différente, entrée invalidée et supprimée", async () => {
+  it("phrase de secours régénérée ailleurs : empreinte différente, entrée invalidée", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
+    await manager.store({ userId: USER_A, record, rawDataKey });
 
-    const changedElsewhere = await rewrapWithPassphrase(record, rawDataKey, "autre phrase longue");
-    expect(await manager.restore({ userId: USER_A, record: changedElsewhere })).toBeNull();
-    expect(store.entries.size).toBe(0);
-  });
-
-  it("récupération + nouvelle phrase avec opt-in : entrée réécrite pour les nouvelles enveloppes", async () => {
-    const { rawDataKey, record, manager } = await fixture();
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
-
-    const updated = await rewrapWithPassphrase(record, rawDataKey, "nouvelle phrase longue");
-    await manager.finishUnlock({
-      userId: USER_A,
-      record: updated,
+    const regenerated = await rewrapWithRecovery(
+      record,
       rawDataKey,
-      remember: true,
-    });
-    expect(await manager.restore({ userId: USER_A, record: updated })).not.toBeNull();
-    // Les anciennes enveloppes ne restaurent plus rien (et invalident).
-    expect(await manager.restore({ userId: USER_A, record })).toBeNull();
+      generateRecoveryPhrase().entropy,
+    );
+    expect(await manager.restore({ userId: USER_A, record: regenerated })).toBeNull();
+    expect(store.entries.size).toBe(0);
   });
 
-  it("entrée corrompue ou altérée : supprimée, restauration refusée", async () => {
+  it("entrée corrompue (enveloppe altérée) : supprimée, restauration refusée", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
-    const entry = store.entries.get(USER_A) as StoredDeviceKey;
+    await manager.store({ userId: USER_A, record, rawDataKey });
+    const entry = store.entries.get(USER_A) as StoredDeviceKeyV2;
+    entry.wrappedDataKey = await encryptText(
+      await importDataKey(generateDataKey()),
+      "pas la clé",
+      `${AAD.deviceWrap}:${USER_A}`,
+    );
+    expect(await manager.restore({ userId: USER_A, record })).toBeNull();
+    expect(store.entries.size).toBe(0);
+  });
+
+  it("entrée corrompue (contrôle altéré) : supprimée, restauration refusée", async () => {
+    const { rawDataKey, record, store, manager } = await fixture();
+    await manager.store({ userId: USER_A, record, rawDataKey });
+    const entry = store.entries.get(USER_A) as StoredDeviceKeyV2;
     entry.check = await encryptText(
       await importDataKey(generateDataKey()),
       "pas le bon contrôle",
@@ -158,38 +178,56 @@ describe("clé d'appareil opt-in (device-key)", () => {
     expect(store.entries.size).toBe(0);
   });
 
-  it("clé extractible refusée à la mémorisation", async () => {
-    const { rawDataKey, record, store, manager } = await fixture();
-    const extractable = await crypto.subtle.importKey(
-      "raw",
-      rawDataKey as BufferSource,
-      { name: "AES-GCM" },
-      true,
-      ["encrypt", "decrypt"],
-    );
-    await expect(
-      manager.remember({ userId: USER_A, record, dataKey: extractable }),
-    ).rejects.toThrow(/non extractible/);
-    expect(store.entries.size).toBe(0);
-  });
-
-  it("échec de stockage : erreur explicite, octets bruts intacts pour réessayer décoché", async () => {
+  it("échec de stockage : erreur explicite, octets bruts intacts pour réessayer", async () => {
     const { rawDataKey, record, store, manager } = await fixture();
     const rawCopy = new Uint8Array(rawDataKey);
     store.failNextPut = true;
-    await expect(
-      manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true }),
-    ).rejects.toThrow(/stockage refusé/);
+    await expect(manager.store({ userId: USER_A, record, rawDataKey })).rejects.toThrow(
+      /stockage refusé/,
+    );
     expect(rawDataKey).toEqual(rawCopy);
     expect(store.entries.size).toBe(0);
-    // Réessai case décochée : déverrouillage mémoire seule, rien stocké.
-    const dataKey = await manager.finishUnlock({
-      userId: USER_A,
-      record,
-      rawDataKey,
-      remember: false,
-    });
-    expect(isNonExtractableDataKey(dataKey)).toBe(true);
+    // Réessai : stockage réussi, restauration possible.
+    await manager.store({ userId: USER_A, record, rawDataKey });
+    expect(await manager.restore({ userId: USER_A, record })).not.toBeNull();
+  });
+});
+
+describe("entrées v1 (ancien opt-in) dans le nouveau modèle", () => {
+  it("compte legacy, empreinte cohérente : jamais restaurée, conservée pour la transition", async () => {
+    const rawDataKey = generateDataKey();
+    const { entropy } = generateRecoveryPhrase();
+    const legacyRecord = await createKeyRecord(rawDataKey, PASSPHRASE, entropy, TEST_KDF);
+    const store = new MemoryStore();
+    const manager = createDeviceKeyManager(store);
+    store.entries.set(USER_A, await legacyEntry(USER_A, legacyRecord, rawDataKey));
+
+    expect(await manager.restore({ userId: USER_A, record: legacyRecord })).toBeNull();
+    // Conservée : la transition la remplacera par une entrée v2.
+    expect(store.entries.has(USER_A)).toBe(true);
+    await expect(
+      manager.unwrapRawForPairing({ userId: USER_A, record: legacyRecord }),
+    ).rejects.toThrow(/pas de clé valide/);
+  });
+
+  it("empreinte incohérente : invalidée et supprimée", async () => {
+    const { rawDataKey, record, store, manager } = await fixture();
+    const other = await createKeyRecordWithoutPassphrase(
+      generateDataKey(),
+      generateRecoveryPhrase().entropy,
+      TEST_KDF,
+    );
+    store.entries.set(USER_A, await legacyEntry(USER_A, other, rawDataKey));
+
+    expect(await manager.restore({ userId: USER_A, record })).toBeNull();
+    expect(store.entries.size).toBe(0);
+  });
+
+  it("compte déjà en v2 : entrée v1 jamais restaurée ni conservée", async () => {
+    const { rawDataKey, record, store, manager } = await fixture();
+    store.entries.set(USER_A, await legacyEntry(USER_A, record, rawDataKey));
+
+    expect(await manager.restore({ userId: USER_A, record })).toBeNull();
     expect(store.entries.size).toBe(0);
   });
 });
@@ -286,12 +324,12 @@ function fakeIndexedDb(): IDBFactory {
 }
 
 describe("wrapper IndexedDB (fausse base, structured clone)", () => {
-  it("put/get/delete d'une CryptoKey non extractible via le wrapper de production", async () => {
+  it("put/get/delete d'une entrée v2 via le wrapper de production", async () => {
     const { rawDataKey, record } = await fixture();
     const store = createIndexedDbDeviceKeyStore(fakeIndexedDb());
     const manager = createDeviceKeyManager(store);
 
-    await manager.finishUnlock({ userId: USER_A, record, rawDataKey, remember: true });
+    await manager.store({ userId: USER_A, record, rawDataKey });
     const restored = await manager.restore({ userId: USER_A, record });
     expect(restored).not.toBeNull();
     expect(isNonExtractableDataKey(restored)).toBe(true);
@@ -300,7 +338,7 @@ describe("wrapper IndexedDB (fausse base, structured clone)", () => {
     expect(await manager.restore({ userId: USER_A, record })).toBeNull();
   });
 
-  it("base absente et listable : get/delete ne créent pas de base vide (opt-in éteint)", async () => {
+  it("base absente et listable : get/delete ne créent pas de base vide", async () => {
     let openCalls = 0;
     const factory = {
       databases: async () => [],

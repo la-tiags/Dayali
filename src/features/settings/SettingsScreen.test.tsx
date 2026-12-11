@@ -136,19 +136,35 @@ describe("SettingsScreen", () => {
     expect(screen.getByRole("checkbox", { name: "Suivre la couleur du système" })).toBeChecked();
   });
 
-  it("coquille web : section Session avec verrouiller et se déconnecter", async () => {
+  it("coquille web : section Session avec les quatre actions", async () => {
     const user = userEvent.setup();
     const onLock = vi.fn();
     const onSignOut = vi.fn();
+    const onRemoveDevice = vi.fn();
+    const onApprovePairing = vi.fn();
     setWebShell(true);
-    setWebShellActions({ onLock, onSignOut });
+    setWebShellActions({ onLock, onSignOut, onRemoveDevice, onApprovePairing });
     renderSettings();
 
     expect(screen.getByRole("heading", { name: "Session" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Vault actuel" })).not.toBeInTheDocument();
+    expect(screen.getByText(/confidentialité temporaire/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Verrouiller" }));
     expect(onLock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Ajouter un appareil" }));
+    expect(onApprovePairing).toHaveBeenCalledTimes(1);
+
+    // Retrait : avertissement et confirmation avant l'action.
+    await user.click(screen.getByRole("button", { name: "Retirer cet appareil" }));
+    expect(onRemoveDevice).not.toHaveBeenCalled();
+    expect(screen.getByText(/phrase de secours \(12 mots\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(onRemoveDevice).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Retirer cet appareil" }));
+    await user.click(screen.getByRole("button", { name: "Retirer cet appareil" }));
+    expect(onRemoveDevice).toHaveBeenCalledTimes(1);
+
     await user.click(screen.getByRole("button", { name: "Se déconnecter" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });

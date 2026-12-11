@@ -4,8 +4,12 @@
 poussées sur `main` et PWA en ligne (GitHub Pages). **Chiffrement E2E
 côté bureau implémenté localement le 2026-12-11** (§12.9) : crate
 `dayali-crypto` reproduisant les vecteurs e2e-v1 à l'octet près, moteur de
-synchro chiffré, refus d'échange verrouillé. **Le gel peut être levé** en
-suivant la procédure §12.9 — mais il reste en vigueur tant que Tiago n'a
+synchro chiffré, refus d'échange verrouillé. **Modèle de clés refondu le
+2026-12-11** (§12.12) : phrase de passe supprimée, appairage d'appareil
+QR/code, phrase de secours en filet ; migration 0003 **appliquée et
+vérifiée le 2026-12-11** avec l'accord de Tiago (matrice 32/32, voir
+§12.12). **Le gel peut être levé** en
+suivant la procédure §12.12 — mais il reste en vigueur tant que Tiago n'a
 pas fait les vérifications de cette procédure (suite Rust complète sur son
 Mac, test réel avec un compte jetable, puis seulement liaison du vrai
 vault). Aucun vrai vault lié, aucun utilisateur invité à ce jour.
@@ -507,7 +511,7 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
   en tant qu'opérateur. Restent en clair chez Supabase, par conception
   (§12.3) : identifiants, échéances, état fait/non fait, listes, curseurs —
   l'opérateur voit *quand* et *combien*, pas *quoi*. Le gel (aucun vrai
-  vault, aucun invité) se lève selon la procédure §12.9.
+  vault, aucun invité) se lève selon la procédure §12.12.
 - **RLS est la seule barrière entre utilisateurs.** Les politiques sont dans
   la migration et doivent être vérifiées après application (`SELECT` avec un
   autre `user_id` doit revenir vide). Une RLS mal posée = fuite. Avec de
@@ -586,19 +590,21 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
 
 ### 11.3 Premier lien
 
-> ⚠️ **Levée du gel** : le bureau chiffre/déchiffre désormais (§12.9).
-> Suivre la procédure §12.9 dans l'ordre — vérifications d'abord, liaison
-> du vrai vault ensuite, invitations en dernier.
+> ⚠️ **Levée du gel** : le bureau chiffre/déchiffre (§12.9) et le modèle
+> de clés est l'appairage sans phrase de passe (§12.12, migration 0003 à
+> appliquer avec accord). Suivre la procédure §12.12 dans l'ordre —
+> vérifications d'abord, liaison du vrai vault ensuite, invitations en
+> dernier.
 
 5. Créer un compte : en tranche 1, l'inscription se fait depuis le tableau
    de bord Supabase (Authentication → Add user) ou depuis la future PWA ;
    le bureau ne fait que la connexion.
 6. Dans Dayali → Réglages → Synchronisation (DayaliCompagnon) : coller
    l'URL + la clé `anon`, saisir email + mot de passe, **Lier le vault**,
-   puis activer le chiffrement (ou déverrouiller, si les clés existent déjà
-   côté web), puis **Synchroniser maintenant**. La session est enregistrée
-   dans le trousseau de la machine (§3.3) ; la clé de chiffrement reste en
-   mémoire seule (§12.9).
+   puis activer le chiffrement (premier appareil) ou appairer cette
+   machine depuis un appareil déjà déverrouillé (§12.12), puis
+   **Synchroniser maintenant**. La session et la clé de chiffrement
+   vivent dans le trousseau de la machine (§3.3, §12.12).
 7. Vérifier dans Supabase (Table Editor) que les lignes `reminders`
    apparaissent, avec le bon `user_id` et des titres au format `e1.…`
    (jamais en clair).
@@ -639,7 +645,11 @@ l'implémentation bureau du 2026-12-11, selon la procédure §12.9.
   `pnpm verify:companion` enchaîne tests + typecheck + build PWA. Le
   workflow CI `verify.yml` n'a pas été modifié dans cette tranche.
 
-### 12.2 Modèle de clés
+### 12.2 Modèle de clés — **remplacé par §12.12 (2026-12-11)**
+
+> Historique : modèle initial à phrase de passe. Le modèle courant est
+> l'appairage d'appareil sans phrase de passe (§12.12) ; ce qui suit ne
+> vaut plus que pour la transition des comptes existants.
 
 - **Clé de données par utilisateur** : 256 bits aléatoires générés côté
   client (WebCrypto) à la configuration du chiffrement — première session
@@ -884,7 +894,7 @@ l'accord de Tiago, redéploiement Pages par le workflow manuel, test réel
 avec son compte (vérifier notamment l'UPDATE conditionné à `updated_at`
 contre PostgREST réel, que le faux client ne prouve pas).
 
-### 12.9 Chiffrement E2E côté bureau (Rust) — réalisé le 2026-12-11
+### 12.9 Chiffrement E2E côté bureau (Rust) — réalisé le 2026-12-11, modèle de clés remplacé par §12.12
 
 Le bureau chiffre et déchiffre dans le même format que la PWA. C'est
 l'étape qui rend le gel levable (procédure ci-dessous).
@@ -1024,7 +1034,10 @@ ne change : rail d'icônes 72 px jusqu'à 900 px, sidebar complète au-delà.
   sur le Mac (`pnpm screenshots`) pour produire les captures et valider
   l'accessibilité mobile en vrai navigateur.
 
-### 12.11 « Rester déverrouillé sur cet appareil » — opt-in par appareil (2026-12-11)
+### 12.11 « Rester déverrouillé sur cet appareil » — opt-in par appareil (2026-12-11), remplacé par §12.12
+
+> Historique : la clé vit désormais toujours sur l'appareil (§12.12),
+> l'opt-in n'existe plus.
 
 Décision de Tiago (2026-12-11) : taper la phrase de passe à chaque
 lancement est trop contraignant au quotidien. Il choisit une option
@@ -1107,3 +1120,157 @@ invalidée, mémoire effacée, refus explicite de synchroniser.
   phrase est redemandée. Vecteurs `e2e-v1` et format crypto inchangés
   (la valeur de contrôle locale utilise une AAD dédiée, jamais stockée
   côté serveur).
+
+### 12.12 Suppression de la phrase de passe — appairage d'appareil (2026-12-11)
+
+**Décision de Tiago (2026-12-11, ferme)** : « Appairage par QR code, plus
+de phrase du tout » + « QR code + phrase de secours sur papier en filet ».
+L'ancien modèle à phrase de passe (§12.2, §12.9, opt-in §12.11) est
+**remplacé** ; il ne subsiste que comme chemin de transition pour les
+comptes existants. La passkey biométrique, envisagée, n'est pas retenue
+pour l'instant.
+
+**Nouveau modèle.**
+
+- **Premier appareil** : connexion au compte, clé de données créée
+  automatiquement côté client, stockée **uniquement sur l'appareil**
+  (web : IndexedDB, clé enveloppée par une clé d'appareil non
+  extractible ; bureau : trousseau système lié vault + compte). Aucune
+  enveloppe phrase de passe. Seule enveloppe serveur : la **phrase de
+  secours** (12 mots BIP39 français, Argon2id, AAD `wrap:recovery`
+  inchangée), affichée une fois avec case de confirmation, jamais
+  demandée au quotidien. Enregistrement `user_keys` **version 2**
+  (`wrapped_key_passphrase`/`passphrase_salt` à `null`).
+- **Nouvel appareil** (connecté au compte, sans clé locale) : écran
+  d'appairage — QR code + code court `XXXX-XXXX` de repli + empreinte de
+  confirmation. Paire éphémère **ECDH P-256** générée localement
+  (WebCrypto universel dans les navigateurs réels, Firefox/Safari
+  compris ; X25519 y est encore partiel). Un appareil déjà déverrouillé
+  approuve explicitement (écran de confirmation : appareil demandeur +
+  empreinte à comparer), chiffre la clé de données pour la clé publique
+  éphémère du demandeur et dépose le paquet sur le relais ; le nouvel
+  appareil déchiffre et stocke localement. **Le serveur ne voit que du
+  chiffré**, et le code court seul ne donne jamais la clé : sans
+  approbation d'un appareil déverrouillé, rien n'est déposé.
+- **Crypto d'appairage (format versionné `p1.`)** : secret partagé =
+  coordonnée X ECDH ; HKDF-SHA256 (`salt` = sessionId, `info` =
+  `dayali-companion:pairing:v1`) ; AES-256-GCM, IV aléatoire, AAD
+  `dayali-companion:pairing-payload:v1:<sessionId>:<userId>` ; payload =
+  `p1.` + base64url(iv ‖ chiffré ‖ tag), clair = clé de données. Code
+  court : 8 caractères Crockford, seul son SHA-256 hex est stocké.
+  Empreinte : 4 premiers octets de SHA-256(clé publique), `XXXX-XXXX`.
+  Chaîne QR : `dayali-pair:v1:<sessionId>:<code8>:<pubkey>`. Vecteurs
+  inter-langages `companion/test-vectors/pairing-v1.json` (générés par
+  réimplémentation indépendante `node:crypto`), reproduits à l'octet
+  près par la PWA et par Rust (`dayali_crypto::pairing`, crates
+  RustCrypto épinglées `p256`/`hkdf`/`sha2`). L'approbateur génère sa
+  propre paire éphémère pour sceller : la colonne `public_key` du relais
+  porte la clé du demandeur en `pending`, puis celle de l'approbateur en
+  `approved` (le demandeur en a besoin pour ouvrir).
+- **Relais** : migration `supabase/migrations/0003_pairing.sql` —
+  table `pairing_sessions` (TTL 5 min côté client, 10 min maximum en
+  contrainte, usage unique `pending → approved → claimed`, payload
+  chiffré seul, plafond de tentatives), RLS lignes propres identique à
+  0001/0002, plus `drop not null` sur l'enveloppe phrase de `user_keys`
+  (transition) et contrainte de cohérence (les deux colonnes nulles ou
+  les deux présentes). **Appliquée le 2026-12-11 avec l'accord de
+  Tiago** (enregistrée `20261211152959`, succès au premier essai) et
+  vérifiée le même jour : matrice
+  `supabase/verification/0003_pairing_verification.md` **32/32** (deux
+  utilisateurs jetables, vrais JWT REST, isolation RLS, contraintes,
+  `user_keys` v2, nettoyage complet prouvé, compte réel intact).
+  Advisors sécurité : aucune alerte schéma/RLS ; seul un WARN
+  préexistant `auth_leaked_password_protection` (réglage Auth du
+  dashboard, indépendant du schéma, présent avant et après). Limite honnête : expiration, statut et
+  tentatives sont des règles du protocole client, RLS ne les impose pas.
+- **Approbation** : web = scan caméra (`BarcodeDetector` si disponible,
+  sinon `jsqr` sur flux vidéo, sinon saisie du code ou collage de la
+  chaîne QR) ; bureau = saisie du code ou collage de la chaîne QR (pas
+  de scan webcam Tauri, pas d'image QR générée côté bureau : code +
+  empreinte + chaîne copiable). Nouvelles dépendances companion,
+  épinglées exactes, validées par Tiago le 2026-12-11 : `qrcode` 1.5.4
+  (génération), `jsqr` 1.4.0 (scan de repli), `@types/qrcode` 1.5.5
+  (dev) — chargées en chunks paresseux, seulement à l'appairage.
+- **Récupération** : nouvel appareil sans approbateur → 12 mots →
+  déballage de l'enveloppe secours → stockage local. Mauvaise phrase =
+  erreur explicite. Après récupération, régénération d'une nouvelle
+  phrase de secours proposée (nouvelle enveloppe, ancienne morte) ;
+  conséquence assumée et affichée : l'empreinte des enveloppes change,
+  les autres appareils doivent être réappairés ou récupérés avec la
+  nouvelle phrase.
+- **Transition des comptes existants** (dont celui de Tiago) : au
+  prochain accès avec enveloppe phrase encore présente, écran explicatif
+  + phrase de passe une dernière fois → clé stockée sur l'appareil →
+  enveloppe phrase supprimée du serveur (`null` + version 2). Jamais de
+  suppression silencieuse, jamais d'enfermement : si la suppression
+  serveur échoue, l'appareil est déverrouillé quand même, avertissement
+  clair, réessai proposé (bannière). Même transition au bureau.
+- **Verrouillage redéfini honnêtement** : la clé vivant sur l'appareil,
+  « Verrouiller » est un écran de confidentialité temporaire (mémoire
+  effacée, UI démontée, redéverrouillage sans secret sur le même
+  appareil). Action distincte « Retirer cet appareil » = suppression de
+  la clé locale avec avertissement (retour par appairage ou phrase de
+  secours). **Déconnexion web = suppression de la clé locale** :
+  ordinateur partagé oblige, sinon mot de passe du compte + navigateur
+  partagé rendraient les données lisibles, contraire au modèle. Bureau :
+  synchro déverrouillée automatiquement si la clé trousseau est présente
+  pour vault + compte ; états non connecté / non configuré /
+  appairage requis / transition legacy / prêt ; déliaison, reconnexion
+  autre compte, changement/fermeture de vault suppriment la clé (règles
+  §12.11 conservées — fermer le vault vaut retrait pour ce vault).
+- **Stockage web v2** : clé de données enveloppée par une clé d'appareil
+  non extractible dans IndexedDB, afin de récupérer les octets bruts
+  transitoirement pour approuver un appairage. Limite écrite noir sur
+  blanc : un script dans la page peut déballer et exfiltrer la clé brute
+  (même origine) — un appareil approbateur peut par construction
+  exporter la clé ; l'enveloppe ne protège que contre la lecture passive
+  du stockage. Le serveur reste aveugle.
+
+**Compromis, noir sur blanc.**
+
+- **Plus fort** : le mot de passe du compte seul ne donne plus jamais
+  accès aux données — il faut un appareil déjà appairé qui approuve, ou
+  la phrase de secours papier. Vol de mot de passe = données illisibles.
+- **Le prix** : perte de tous les appareils appairés **et** de la phrase
+  de secours = copie synchronisée illisible pour toujours, opérateur
+  compris. Le vault bureau local reste lisible (fichiers en clair sur la
+  machine) ; un utilisateur 100 % web joue tout ou rien — à dire aux
+  invités avant l'inscription.
+- Appareil déverrouillé compromis = données lisibles (comme §12.11,
+  désormais par construction et non plus en opt-in).
+
+**Procédure de levée du gel mise à jour** (remplace celle de §12.9) :
+
+1. ~~Accord de Tiago, appliquer la migration 0003, matrice de
+   vérification~~ **fait le 2026-12-11** (32/32, voir ci-dessus) ;
+   pousser sur `main`, relancer le workflow Pages.
+2. **Suite Rust complète sur le Mac** : `cd src-tauri && cargo test
+   --workspace` (tests moteur/appairage/transition).
+3. **Test réel compte + vault jetables** : premier appareil web (phrase
+   de secours notée), appairer le bureau par code, synchroniser,
+   vérifier titres `e1.…` illisibles dans Supabase, lecture PWA,
+   modification web → resynchro bureau, appairage refusé/expiré,
+   récupération par 12 mots sur un navigateur vierge, retrait
+   d'appareil, transition d'un compte legacy de test. Nettoyer ensuite.
+4. Vérifications avant invitation (§12.9 étape 4 inchangée : Site URL,
+   Confirm email, SMTP, hCaptcha seulement avec widget, advisors,
+   tables sans résidus).
+5. Lier le vrai vault, transition du compte de Tiago (phrase de passe
+   une dernière fois), phrase de secours sur papier, synchroniser,
+   vérifier `e1.…` + lecture PWA.
+6. Inviter seulement après, avec l'avertissement : perte de tous les
+   appareils + phrase de secours = copie synchronisée illisible.
+
+**Vérification (2026-12-11, local, rien poussé ni écrit dans
+Supabase).** Vecteurs appairage reproduits à l'octet près web + Rust ;
+companion **105/105 tests** (premier appareil, appairage complet simulé
+code + QR, expiré/réutilisé/substitution refusés, récupération,
+transition succès + échec sans enfermement, retrait, déconnexion,
+verrouillage), typecheck propre, build JS 952,77 ko / gzip 280,93 ko +
+chunks paresseux qrcode 23,45/8,85 et jsQR 129,97/47,49 ; bureau front
+**386/386**, typecheck + build 614,54 ko / gzip 182,04 ko ; biome propre
+190 fichiers ; `cargo test -p dayali-crypto` **18/18** (vecteurs e2e-v1
+inchangés + pairing), fmt/clippy workspace propres. Non prouvé ici :
+suite Rust complète (libs Tauri absentes), migration 0003 contre le vrai
+projet, scan caméra et IndexedDB/trousseau réels, interop appairage
+bureau↔web de bout en bout.

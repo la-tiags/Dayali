@@ -1,0 +1,36 @@
+{
+  "description": "Vecteurs de test déterministes de l'appairage d'appareil DayaliCompagnon, protocole p1. Données de test publiques et fixes — aucune vraie clé. Toute implémentation (PWA TypeScript/WebCrypto, bureau Rust) doit reproduire chaque sortie à l'octet près. Générés par companion/scripts/generate-pairing-vectors.mjs (implémentation indépendante, node:crypto).",
+  "format": {
+    "curve": "ECDH P-256 (WebCrypto universel dans les navigateurs réels, Firefox/Safari compris ; X25519 WebCrypto encore partiel)",
+    "publicKey": "point non compressé 65 octets (0x04 || X || Y), base64url sans padding",
+    "sharedSecret": "coordonnée X du point partagé ECDH, 32 octets",
+    "hkdf": "HKDF-SHA256, ikm = secret partagé, salt = UTF-8(sessionId), info = UTF-8(\"dayali-companion:pairing:v1\"), sortie 32 octets",
+    "payload": "p1. + base64url(iv 12 octets || ciphertext || étiquette GCM 16 octets), AES-256-GCM, clair = clé de données 32 octets, AAD = UTF-8(dayali-companion:pairing-payload:v1:<sessionId>:<userId>)",
+    "shortCode": "8 caractères, alphabet Crockford 0123456789ABCDEFGHJKMNPQRSTVWXYZ, affiché XXXX-XXXX ; normalisation = majuscules sans tiret/espaces ; code_hash = hex minuscule de SHA256(UTF-8(code normalisé))",
+    "fingerprint": "SHA256(octets de la clé publique), 4 premiers octets en hex majuscule, XXXX-XXXX",
+    "qr": "dayali-pair:v1:<sessionId>:<code8 normalisé>:<clé publique demandeur base64url>"
+  },
+  "inputs": {
+    "sessionId": "3f6b2a90-4c1d-4e5f-8a9b-0c1d2e3f4a5b",
+    "userId": "7a8b9c0d-1e2f-43a4-b5c6-d7e8f90a1b2c",
+    "requesterPrivateKeyHex": "1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30",
+    "approverPrivateKeyHex": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+    "dataKeyHex": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100",
+    "ivHex": "707172737475767778797a7b",
+    "code": "7K3M9QX2"
+  },
+  "expected": {
+    "requesterPublicKeyHex": "044c6336e3b8b3de771b613a1c7a1734834cd69c1a4f5ffecb240c63bc0ddb1574f6896c5d14ca44e0037791c2300333259a71b901e5258575d107e5b8ac48b424",
+    "requesterPublicKeyB64": "BExjNuO4s953G2E6HHoXNINM1pwaT1_-yyQMY7wN2xV09olsXRTKROADd5HCMAMzJZpxuQHlJYV10QfluKxItCQ",
+    "approverPublicKeyHex": "04261efbd3550cf068ef013ed7366ba32f5d6fe557b4b2abce8ade58cba168a55e1788a0b29a56a6abec4084c0c96bd3dcbca6b507f35dbea9e985708479d8bdc9",
+    "approverPublicKeyB64": "BCYe-9NVDPBo7wE-1zZroy9db-VXtLKrzoreWMuhaKVeF4igsppWpqvsQITAyWvT3LymtQfzXb6p6YVwhHnYvck",
+    "sharedSecretHex": "55e0a28f75d9a16f7ebabfe12e064fd355397bc5552bb785266248fcd62ea9f8",
+    "derivedKeyHex": "1db9b1abf43353759a77c16f713fc784f01211698360d56c7daf19f922575f58",
+    "payload": "p1.cHFyc3R1dnd4eXp7KVbiF-TEXUV5AjpAQNuuD5tBtrp5nrJz8xETEmB3yyp9xbirYU0JehRMw3Lo01Re",
+    "codeDisplay": "7K3M-9QX2",
+    "codeHash": "58709aae45c0f95dacb3b20b0910dbb05a6712a6cc682d8ea7cc894253660ca6",
+    "requesterFingerprint": "D4C3-6F11",
+    "approverFingerprint": "5638-0E02",
+    "qr": "dayali-pair:v1:3f6b2a90-4c1d-4e5f-8a9b-0c1d2e3f4a5b:7K3M9QX2:BExjNuO4s953G2E6HHoXNINM1pwaT1_-yyQMY7wN2xV09olsXRTKROADd5HCMAMzJZpxuQHlJYV10QfluKxItCQ"
+  }
+}

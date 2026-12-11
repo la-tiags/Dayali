@@ -241,9 +241,102 @@ body {
   flex: none;
 }
 
-.remember-device-warning {
+/* Appairage : QR, code court, empreinte, overlay d'approbation/retrait. */
+
+.pairing-qr {
   display: block;
-  margin-top: 4px;
-  color: var(--color-text-faint);
-  font-size: 13px;
+  margin: 16px auto;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border-radius: var(--radius-md);
+  padding: 8px;
+}
+
+.pairing-code {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: var(--color-text);
+  margin: 8px 0;
+}
+
+.pairing-fingerprint {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.pairing-code-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pairing-video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  margin-bottom: 12px;
+}
+
+.pairing-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow-y: auto;
+  background: rgb(0 0 0 / 55%);
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+.pairing-overlay-card {
+  max-width: 520px;
+  margin: 24px auto;
+}
+
+.pairing-confirm-details {
+  margin: 0 0 16px;
+}
+
+.pairing-confirm-details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.pairing-confirm-details dt {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.pairing-confirm-details dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Bannière d'avertissement au-dessus de l'interface déverrouillée
+   (transition en attente, stockage local échoué). */
+
+.shell-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: var(--color-warning-bg);
+  border-bottom: 1px solid var(--color-warning-border);
+  color: var(--color-warning);
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  font-size: 14px;
+}
+
+.shell-banner p {
+  flex: 1 1 260px;
+  margin: 0;
 }

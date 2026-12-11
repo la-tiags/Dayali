@@ -1,19 +1,21 @@
 /**
  * Chiffrement de bout en bout DayaliCompagnon (phase 2, tranche 1).
  *
- * Modèle de clés (décisions Tiago, 2026-12-11 — voir
- * docs/DAYALI-COMPAGNON.md, section E2E) :
+ * Modèle de clés (refonte décidée par Tiago le 2026-12-11 — voir
+ * docs/DAYALI-COMPAGNON.md, section E2E) : **plus de phrase de passe**.
  * - Chaque utilisateur a une **clé de données** aléatoire de 256 bits,
- *   générée côté client à l'inscription. Elle ne quitte jamais l'appareil en
- *   clair. Après déverrouillage, elle est convertie en `CryptoKey` AES-GCM
- *   **non extractible** : par défaut elle ne vit qu'en mémoire ; si
- *   l'utilisateur coche « Rester déverrouillé sur cet appareil », cette
- *   `CryptoKey` (jamais ses octets bruts) est stockée dans IndexedDB
- *   (voir `device-key.ts` et docs/DAYALI-COMPAGNON.md §12.11).
- * - Le serveur (table `user_keys`) ne stocke que deux **enveloppes** de cette
- *   clé, en AES-256-GCM : une verrouillée par la phrase de passe de
- *   l'utilisateur, une par sa phrase de secours (12 mots BIP39 français,
- *   affichée une seule fois à l'inscription).
+ *   générée automatiquement côté client sur le premier appareil. Elle est
+ *   stockée uniquement sur les appareils de l'utilisateur (voir
+ *   `device-key.ts`) ; un nouvel appareil la reçoit par appairage approuvé
+ *   depuis un appareil déverrouillé (voir `pairing-client.ts`). Elle ne
+ *   transite jamais en clair par le serveur.
+ * - Le serveur (table `user_keys`) ne stocke qu'une **enveloppe** de cette
+ *   clé, en AES-256-GCM : celle de la phrase de secours (12 mots BIP39
+ *   français, affichée une seule fois à la création), filet de sécurité si
+ *   tous les appareils sont perdus. Les anciens enregistrements (version 1)
+ *   portent en plus une enveloppe « phrase de passe » : elle ne sert qu'à
+ *   la transition unique vers le nouveau modèle, puis elle est supprimée
+ *   du serveur (enregistrement version 2, champs phrase de passe à null).
  * - La clé d'enveloppe (KEK) est dérivée par **Argon2id** (hash-wasm) :
  *   64 Mio de mémoire, 3 itérations, parallélisme 1, sortie 32 octets, sel
  *   aléatoire de 16 octets propre à chaque enveloppe. Les paramètres sont
@@ -69,14 +71,26 @@ export const DEFAULT_KDF_PARAMS: KdfParams = {
   hashLength: 32,
 };
 
-/** Enregistrement de clés tel que stocké dans `user_keys` (camelCase côté client). */
+/**
+ * Enregistrement de clés tel que stocké dans `user_keys` (camelCase côté
+ * client). Version 2 = modèle actuel, sans phrase de passe : les deux
+ * champs phrase de passe sont `null`, seule l'enveloppe de secours subsiste
+ * côté serveur. Version 1 = ancien modèle : l'enveloppe phrase de passe est
+ * encore présente et la transition (une dernière saisie, puis suppression
+ * de l'enveloppe) reste à faire.
+ */
 export interface KeyRecord {
-  version: 1;
-  wrappedKeyPassphrase: string;
-  passphraseSalt: string;
+  version: 1 | 2;
+  wrappedKeyPassphrase: string | null;
+  passphraseSalt: string | null;
   wrappedKeyRecovery: string;
   recoverySalt: string;
   kdfParams: KdfParams;
+}
+
+/** Vrai si l'enregistrement porte encore l'enveloppe phrase de passe (transition à faire). */
+export function hasPassphraseWrap(record: KeyRecord): boolean {
+  return record.wrappedKeyPassphrase !== null && record.passphraseSalt !== null;
 }
 
 /** Phrase de passe ou phrase de secours incorrecte (échec d'authentification GCM). */
@@ -93,9 +107,14 @@ export const AAD = {
   wrapRecovery: "dayali-companion:wrap:recovery:v1",
   reminderTitle: "dayali-companion:reminder-title:v1",
   agendaTitle: "dayali-companion:agenda-title:v1",
-  // Contrôle local d'intégrité de la clé mémorisée sur l'appareil
+  // Contrôle local d'intégrité de la clé stockée sur l'appareil
   // (device-key.ts) : jamais stocké côté serveur, hors format e2e-v1.
   deviceUnlockCheck: "dayali-companion:device-unlock-check:v1",
+  // Enveloppe locale de la clé de données par la clé d'appareil
+  // (device-key.ts v2) : jamais stockée côté serveur, hors format e2e-v1.
+  // L'identifiant du compte est ajouté en suffixe à l'usage, pour lier
+  // l'enveloppe au compte.
+  deviceWrap: "dayali-companion:device-wrap:v2",
 } as const;
 
 /**
@@ -144,14 +163,16 @@ async function importAesKey(raw: Uint8Array): Promise<CryptoKey> {
 }
 
 /**
- * Convertit les octets bruts de la clé de données (issus d'un
- * déverrouillage d'enveloppe) en `CryptoKey` AES-256-GCM **non
- * extractible**. C'est cette forme — jamais les octets — qui peut être
- * mémorisée dans IndexedDB si l'utilisateur l'autorise : le navigateur
- * refuse ensuite `exportKey`, donc un script de la page ne peut pas
- * exfiltrer la clé brute. Il pourrait en revanche l'**utiliser** sur place
- * pour déchiffrer (même origine) : limite assumée et documentée §12.11.
- * L'appelant doit effacer ses octets bruts après conversion.
+ * Convertit les octets bruts de la clé de données en `CryptoKey`
+ * AES-256-GCM **non extractible**, forme utilisée en session pour
+ * chiffrer/déchiffrer le contenu. Le stockage sur l'appareil, lui, passe
+ * par une enveloppe locale (device-key.ts v2) : un appareil déverrouillé
+ * doit pouvoir récupérer les octets bruts, transitoirement, pour approuver
+ * l'appairage d'un nouvel appareil — la non-extractibilité directe de la
+ * clé de données est donc abandonnée, en connaissance de cause (voir
+ * device-key.ts pour les limites exactes). L'appelant doit effacer ses
+ * octets bruts après conversion, sauf s'il doit encore les stocker ou les
+ * transmettre à un appairage approuvé.
  */
 export async function importDataKey(raw: Uint8Array): Promise<CryptoKey> {
   if (raw.length !== DATA_KEY_LENGTH) {
@@ -231,6 +252,28 @@ export function isEncrypted(stored: string): boolean {
   return stored.startsWith(FORMAT_PREFIX);
 }
 
+/**
+ * Chiffre des octets bruts au format `e1.…` avec la clé donnée. Sert à
+ * l'enveloppe locale de la clé de données (device-key.ts) ; le contenu
+ * utilisateur passe par `encryptText`.
+ */
+export async function encryptRawBytes(
+  keyMaterial: DataKeyMaterial,
+  plaintext: Uint8Array,
+  aad: string,
+): Promise<string> {
+  return encryptBytes(keyMaterial, plaintext, aad);
+}
+
+/** Déchiffre des octets bruts au format `e1.…`. Lève WrongSecretError si la clé ne convient pas. */
+export async function decryptRawBytes(
+  keyMaterial: DataKeyMaterial,
+  stored: string,
+  aad: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  return decryptBytes(keyMaterial, stored, aad);
+}
+
 // ---------------------------------------------------------------------------
 // Dérivation Argon2id
 // ---------------------------------------------------------------------------
@@ -299,9 +342,11 @@ function checkedSalt(salt: Uint8Array | undefined): Uint8Array {
 }
 
 /**
- * Crée l'enregistrement de clés à stocker dans `user_keys` : la clé de
+ * Crée un enregistrement de clés **version 1** (ancien modèle) : la clé de
  * données enveloppée par la phrase de passe et par l'entropie de la phrase
- * de secours, chacune avec son sel.
+ * de secours, chacune avec son sel. Conservée pour les vecteurs e2e-v1 et
+ * la lecture des anciens comptes ; la création d'un nouveau compte passe
+ * par `createKeyRecordWithoutPassphrase`.
  */
 export async function createKeyRecord(
   dataKey: Uint8Array,
@@ -330,11 +375,52 @@ export async function createKeyRecord(
   };
 }
 
-/** Déverrouille la clé de données avec la phrase de passe. Lève WrongSecretError si elle est fausse. */
+/**
+ * Crée l'enregistrement de clés **version 2** du premier appareil : la clé
+ * de données n'est enveloppée que par l'entropie de la phrase de secours.
+ * Aucune phrase de passe n'existe ; la clé vit sur les appareils (stockage
+ * local + appairage), la phrase de secours est le seul filet côté serveur.
+ */
+export async function createKeyRecordWithoutPassphrase(
+  dataKey: Uint8Array,
+  recoveryEntropy: Uint8Array,
+  params: KdfParams = DEFAULT_KDF_PARAMS,
+  deterministic: Pick<DeterministicOptions, "recoverySalt" | "recoveryIv"> = {},
+): Promise<KeyRecord> {
+  const recoverySalt = checkedSalt(deterministic.recoverySalt);
+  const recoveryKek = await deriveKek(recoveryEntropy, recoverySalt, params);
+  const wrappedKeyRecovery = await encryptBytes(
+    recoveryKek,
+    dataKey,
+    AAD.wrapRecovery,
+    deterministic.recoveryIv,
+  );
+  return {
+    version: 2,
+    wrappedKeyPassphrase: null,
+    passphraseSalt: null,
+    wrappedKeyRecovery,
+    recoverySalt: bytesToBase64Url(recoverySalt),
+    kdfParams: params,
+  };
+}
+
+/**
+ * Déverrouille la clé de données avec la phrase de passe — **transition
+ * uniquement** : l'enveloppe n'existe que sur les anciens enregistrements
+ * (version 1). Lève WrongSecretError si la phrase est fausse, une erreur
+ * explicite si l'enveloppe a déjà été supprimée (version 2).
+ */
 export async function unwrapWithPassphrase(
   record: KeyRecord,
   passphrase: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  if (record.wrappedKeyPassphrase === null || record.passphraseSalt === null) {
+    throw new Error(
+      "Ce compte n'a plus de phrase de passe : utilisez un appareil déjà appairé " +
+        "ou votre phrase de secours.",
+    );
+  }
   const kek = await deriveKek(
     passphraseBytes(passphrase),
     base64UrlToBytes(record.passphraseSalt),
@@ -362,8 +448,9 @@ export async function unwrapWithRecovery(
 
 /**
  * Ré-enveloppe la clé de données avec une nouvelle phrase de passe (nouveau
- * sel), sans toucher à l'enveloppe de secours. Sert après un déverrouillage
- * par phrase de secours, ou pour un changement de phrase de passe.
+ * sel), sans toucher à l'enveloppe de secours. Ancien modèle uniquement
+ * (vecteurs e2e-v1, tests de transition) : le nouveau modèle ne crée plus
+ * d'enveloppe phrase de passe, il la supprime.
  */
 export async function rewrapWithPassphrase(
   record: KeyRecord,
@@ -381,8 +468,38 @@ export async function rewrapWithPassphrase(
   );
   return {
     ...record,
+    version: 1,
     wrappedKeyPassphrase,
     passphraseSalt: bytesToBase64Url(passphraseSalt),
+  };
+}
+
+/**
+ * Ré-enveloppe la clé de données avec une **nouvelle phrase de secours**
+ * (nouvelle entropie, nouveau sel), sans toucher au reste de
+ * l'enregistrement. Proposé après une récupération par l'ancienne phrase :
+ * l'ancienne cesse alors de fonctionner, la nouvelle devient le seul filet.
+ * L'appelant doit réécrire l'empreinte de la clé d'appareil (device-key.ts),
+ * car l'enregistrement change.
+ */
+export async function rewrapWithRecovery(
+  record: KeyRecord,
+  dataKey: Uint8Array,
+  newRecoveryEntropy: Uint8Array,
+  deterministic: Pick<DeterministicOptions, "recoverySalt" | "recoveryIv"> = {},
+): Promise<KeyRecord> {
+  const recoverySalt = checkedSalt(deterministic.recoverySalt);
+  const kek = await deriveKek(newRecoveryEntropy, recoverySalt, record.kdfParams);
+  const wrappedKeyRecovery = await encryptBytes(
+    kek,
+    dataKey,
+    AAD.wrapRecovery,
+    deterministic.recoveryIv,
+  );
+  return {
+    ...record,
+    wrappedKeyRecovery,
+    recoverySalt: bytesToBase64Url(recoverySalt),
   };
 }
 
@@ -454,12 +571,13 @@ export async function decryptText(
 
 /**
  * Empreinte SHA-256 (hex) de l'enregistrement de clés courant. Sert à lier
- * une clé mémorisée sur l'appareil (§12.11) aux enveloppes exactes au moment
- * du déverrouillage : si la phrase de passe change sur un autre appareil, si
- * les clés sont recréées ou si l'enregistrement disparaît, l'empreinte ne
- * correspond plus et la clé d'appareil est invalidée au lieu de déverrouiller
- * silencieusement avec une clé périmée. Ne contient aucun secret : les
- * enveloppes et sels sont déjà stockés côté serveur.
+ * la clé stockée sur l'appareil (device-key.ts) aux enveloppes exactes au
+ * moment du stockage : transition faite sur un autre appareil (enveloppe
+ * phrase de passe supprimée), phrase de secours régénérée, clés recréées ou
+ * enregistrement disparu = empreinte différente = entrée d'appareil
+ * invalidée au lieu d'un déverrouillage périmé silencieux. Les champs
+ * phrase de passe `null` (version 2) font partie de la forme canonique.
+ * Ne contient aucun secret : les enveloppes et sels sont déjà côté serveur.
  */
 export async function keyRecordFingerprint(record: KeyRecord): Promise<string> {
   const canonical = JSON.stringify([

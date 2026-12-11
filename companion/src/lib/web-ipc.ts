@@ -57,12 +57,13 @@ import { DEFAULT_LIST_ID, validateTitle, webVaultId } from "./reminders";
  * docs/DAYALI-COMPAGNON.md §12.8).
  *
  * L'UI bureau (`src/`) est montée telle quelle dans le navigateur ; cette
- * implémentation répond à ses 39 commandes :
+ * implémentation répond à ses commandes :
  * - rappels : vrais, adossés à Supabase, titres chiffrés E2E à l'écriture et
- *   déchiffrés à la lecture. La clé de données (`CryptoKey` non
- *   extractible) vit dans cette closure le temps du déverrouillage, et
- *   dans IndexedDB seulement si l'utilisateur a coché l'opt-in
- *   « Rester déverrouillé sur cet appareil » (§12.11).
+ *   déchiffrés à la lecture. La clé de données vit dans cette closure le
+ *   temps du déverrouillage et sur l'appareil (device-key.ts, nouveau
+ *   modèle sans phrase de passe) ; la coquille ne monte cette IPC
+ *   qu'après résolution de l'appareil (premier appareil, appairage,
+ *   transition ou clé locale).
  * - shims locaux (config, état du jour, photo, synchro) : localStorage par
  *   utilisateur — préférences par appareil, assumé et documenté.
  * - agenda, flux ICS, définitions de listes, vault local : pas encore
@@ -88,8 +89,15 @@ export interface WebIpcOptions {
   userId: string;
   /** Clé de données déverrouillée (CryptoKey non extractible en production). */
   dataKey: DataKeyMaterial;
-  /** Opt-in « rester déverrouillé » actif sur cet appareil (statut UI). */
-  rememberedOnDevice?: boolean;
+  /**
+   * Clé stockée sur cet appareil (statut UI). Faux seulement si le stockage
+   * local a échoué et que la session continue seule, avec avertissement.
+   */
+  onDevice?: boolean;
+  /** Ancienne enveloppe phrase de passe encore côté serveur (transition). */
+  legacyEnvelope?: boolean;
+  /** Avertissement non bloquant de la coquille (transition, stockage…). */
+  encryptionWarning?: string | null;
   /** URL du projet Supabase, pour l'affichage du statut de synchro. */
   supabaseUrl?: string;
   storage?: WebStorage;
@@ -839,9 +847,9 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
         linked: true,
         supabaseHost,
         sessionPresent: true,
-        // La coquille web ne monte l'UI qu'après déverrouillage E2E.
+        // La coquille web ne monte l'UI qu'après résolution de l'appareil.
         encryptionUnlocked: true,
-        encryptionRemembered: options.rememberedOnDevice ?? false,
+        encryptionOnDevice: options.onDevice ?? true,
         userId,
         lastSyncedAt,
         knownRemoteCount: knownRows.size,
@@ -853,20 +861,69 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
     async syncUnlink(): Promise<never> {
       throw unsupported("Pour couper l'accès web, déconnectez-vous depuis la coquille.");
     },
-    async syncEncryptionStatus(): Promise<{ state: "unlocked" }> {
-      return { state: "unlocked" };
+    async syncEncryptionStatus() {
+      // L'IPC web n'existe que déverrouillée : les états not-configured,
+      // pairing-required et legacy-transition sont résolus par la coquille
+      // avant le montage de l'UI et ne sont jamais vus ici.
+      return {
+        state: "ready" as const,
+        legacyPassphraseEnvelope: options.legacyEnvelope ?? false,
+        warning: options.encryptionWarning ?? null,
+      };
     },
+    // Commandes de clés refusées explicitement : chacune est gérée par la
+    // coquille companion, avant ou au-dessus de l'UI bureau. Les implémenter
+    // ici contournerait ses écrans (confirmation d'empreinte, phrase
+    // affichée une fois, démontage de l'UI) ; la synchro web reste
+    // session + relecture (syncNow).
     async syncSetupEncryption(): Promise<never> {
-      throw unsupported("Le chiffrement se configure à l'inscription ou au bureau.");
+      // Premier appareil : création automatique par la coquille, avant
+      // montage de l'UI ; ici, les clés existent déjà.
+      throw unsupported("Les clés se créent au premier appareil, dans la coquille web.");
     },
-    async syncUnlock(): Promise<never> {
-      throw unsupported("Le déverrouillage web se fait dans la coquille, avant l'interface.");
+    async syncPairingStart(): Promise<never> {
+      // Nouvel appareil : pas encore déverrouillé, l'UI bureau n'est pas
+      // montée ; l'écran d'appairage de la coquille crée la demande.
+      throw unsupported("L'appairage de cet appareil se fait dans la coquille web.");
     },
-    async syncUnlockRecovery(): Promise<never> {
-      throw unsupported("La récupération web se fait dans la coquille, avant l'interface.");
+    async syncPairingPoll(): Promise<never> {
+      // Idem : l'attente d'approbation vit dans l'écran d'appairage.
+      throw unsupported("L'appairage de cet appareil se fait dans la coquille web.");
+    },
+    async syncPairingLookup(): Promise<never> {
+      // Approbation : scan caméra et confirmation d'empreinte dans
+      // l'overlay de la coquille (action Session), jamais sans confirmation
+      // visuelle via l'IPC.
+      throw unsupported("L'approbation d'un appareil se fait dans Réglages → Session.");
+    },
+    async syncPairingApprove(): Promise<never> {
+      // Idem : seul l'écran de confirmation de la coquille envoie la clé.
+      throw unsupported("L'approbation d'un appareil se fait dans Réglages → Session.");
+    },
+    async syncRecoverWithPhrase(): Promise<never> {
+      // Récupération : avant déverrouillage, dans la coquille.
+      throw unsupported("La récupération par phrase de secours se fait dans la coquille web.");
+    },
+    async syncRegenerateRecovery(): Promise<never> {
+      // Régénération : proposée par la coquille après une récupération,
+      // avec affichage unique de la nouvelle phrase ; aucun écran de l'UI
+      // bureau web ne l'affiche (section synchronisation masquée).
+      throw unsupported("La phrase de secours se régénère dans la coquille web.");
+    },
+    async syncTransitionLegacy(): Promise<never> {
+      // Transition : écran de la coquille avant déverrouillage, réessai de
+      // suppression par sa bannière ensuite.
+      throw unsupported("La transition se fait dans la coquille web.");
+    },
+    async syncRemoveDevice(): Promise<never> {
+      // Retrait : action Session de la coquille, qui démonte l'UI et
+      // supprime la clé locale ; l'IPC seul ne peut pas démonter l'UI.
+      throw unsupported("Retirez cet appareil depuis Réglages → Session.");
     },
     async syncLock(): Promise<never> {
-      throw unsupported("Pour verrouiller sur le web, utilisez le bouton de la coquille.");
+      // Verrouillage de confidentialité : action Session de la coquille,
+      // qui démonte l'UI et efface la mémoire de la page.
+      throw unsupported("Verrouillez depuis Réglages → Session.");
     },
     async syncNow(): Promise<SyncReport> {
       const rows = await fetchRows();

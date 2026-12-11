@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { SettingToggle } from "../../components/ui/SettingToggle";
@@ -73,9 +73,20 @@ export function SettingsScreen({
   // natives et mises à jour n'ont pas d'équivalent navigateur — sections
   // masquées plutôt que simulées (docs/DAYALI-COMPAGNON.md §12.8).
   const web = isWebShell();
-  // Actions de session enregistrées par la coquille web (verrouiller, se
-  // déconnecter) : absentes sur bureau, où elles n'ont pas de sens.
-  const webActions = web ? getWebShellActions() : null;
+  // Actions de session enregistrées par la coquille web (verrouiller,
+  // retirer cet appareil, approuver un appairage, se déconnecter) :
+  // absentes sur bureau, où elles n'ont pas de sens. Les deux actions
+  // d'appairage/retrait sont lues de façon tolérante : la coquille web les
+  // fournit, un ancien enregistrement sans elles n'affiche que le reste.
+  const webActions = web
+    ? (getWebShellActions() as
+        | (ReturnType<typeof getWebShellActions> & {
+            onRemoveDevice?: () => void;
+            onApprovePairing?: () => void;
+          })
+        | null)
+    : null;
+  const [confirmRemoveDevice, setConfirmRemoveDevice] = useState(false);
 
   return (
     <section className={styles.screen} aria-labelledby={titleId}>
@@ -247,17 +258,54 @@ export function SettingsScreen({
             Session
           </h2>
           <p className={styles.hint}>
-            Verrouiller oublie la clé de chiffrement sur cet appareil : la phrase de passe sera
-            redemandée, la session reste ouverte. Se déconnecter ferme aussi la session du compte.
+            La clé de chiffrement vit sur cet appareil, sans phrase de passe. Verrouiller est une
+            confidentialité temporaire : la clé est effacée de la mémoire, mais le prochain
+            chargement la restaure automatiquement. Retirer cet appareil la supprime durablement :
+            il faudra le réappairer depuis un appareil déverrouillé, ou utiliser la phrase de
+            secours. Se déconnecter ferme aussi la session du compte.
           </p>
-          <div className={styles.sessionActions}>
-            <Button variant="secondary" onClick={webActions.onLock}>
-              Verrouiller
-            </Button>
-            <Button variant="ghost" onClick={webActions.onSignOut}>
-              Se déconnecter
-            </Button>
-          </div>
+          {confirmRemoveDevice && webActions.onRemoveDevice ? (
+            <>
+              <p className={styles.hint} role="alert">
+                Retirer cet appareil supprime sa clé de chiffrement. Si c'est votre seul appareil et
+                que vous n'avez pas la phrase de secours (12 mots), vos données synchronisées
+                deviendront illisibles.
+              </p>
+              <div className={styles.sessionActions}>
+                <Button variant="secondary" onClick={() => setConfirmRemoveDevice(false)}>
+                  Annuler
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setConfirmRemoveDevice(false);
+                    webActions.onRemoveDevice?.();
+                  }}
+                >
+                  Retirer cet appareil
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className={styles.sessionActions}>
+              <Button variant="secondary" onClick={webActions.onLock}>
+                Verrouiller
+              </Button>
+              {webActions.onApprovePairing ? (
+                <Button variant="secondary" onClick={webActions.onApprovePairing}>
+                  Ajouter un appareil
+                </Button>
+              ) : null}
+              {webActions.onRemoveDevice ? (
+                <Button variant="secondary" onClick={() => setConfirmRemoveDevice(true)}>
+                  Retirer cet appareil
+                </Button>
+              ) : null}
+              <Button variant="ghost" onClick={webActions.onSignOut}>
+                Se déconnecter
+              </Button>
+            </div>
+          )}
         </section>
       ) : null}
 

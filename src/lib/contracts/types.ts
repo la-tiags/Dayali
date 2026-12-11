@@ -383,32 +383,90 @@ export interface SyncStatus {
   /** `false` sur une autre machine même si le vault est lié : reconnexion nécessaire. */
   readonly sessionPresent: boolean;
   /**
-   * Clé E2E déverrouillée en mémoire sur cette machine. `false` = la
-   * synchronisation du contenu refuse (jamais d'envoi en clair).
+   * Clé E2E présente en mémoire, prête à synchroniser. `false` = la
+   * synchronisation du contenu refuse (jamais d'envoi en clair). Après un
+   * verrouillage de confidentialité, le prochain statut la restaure depuis
+   * l'appareil sans secret.
    */
   readonly encryptionUnlocked: boolean;
   /**
-   * Opt-in « Rester déverrouillé sur cet appareil » actif : la clé de
-   * données est mémorisée sur cet appareil (trousseau système au bureau,
-   * IndexedDB non extractible sur le web), liée au compte — et au vault
-   * au bureau. Décoché par défaut ; Verrouiller/déconnexion/déliaison la
-   * suppriment. Voir docs/DAYALI-COMPAGNON.md §12.11.
+   * Clé de données présente sur cet appareil (trousseau système au bureau,
+   * liée au couple vault + compte). Depuis la refonte du modèle de clés
+   * (2026-12-11), elle y est toujours stockée à la création, à l'appairage,
+   * à la récupération ou à la transition : il n'y a plus de phrase de passe
+   * ni d'opt-in. « Retirer cet appareil », délier, changer de compte ou de
+   * vault la suppriment.
    */
-  readonly encryptionRemembered: boolean;
+  readonly encryptionOnDevice: boolean;
   readonly lastSyncedAt: IsoDateTime | null;
   readonly knownRemoteCount: number;
 }
 
-/** État du chiffrement E2E du compte (voir `docs/DAYALI-COMPAGNON.md` §12). */
-export type SyncEncryptionState = "not-configured" | "locked" | "unlocked";
+/**
+ * État du chiffrement E2E du compte sur cet appareil :
+ * - `not-configured` : aucun enregistrement de clés (premier appareil) ;
+ * - `pairing-required` : des clés existent, mais pas sur cet appareil
+ *   (appairage depuis un appareil déverrouillé, ou phrase de secours) ;
+ * - `legacy-transition` : ancien enregistrement avec enveloppe phrase de
+ *   passe, clé absente de cet appareil (transition expliquée, une fois) ;
+ * - `ready` : clé sur cet appareil, synchronisation possible.
+ */
+export type SyncEncryptionState =
+  | "not-configured"
+  | "pairing-required"
+  | "legacy-transition"
+  | "ready";
 
 export interface SyncEncryptionStatus {
   readonly state: SyncEncryptionState;
+  /**
+   * `true` si le serveur porte encore l'ancienne enveloppe phrase de passe
+   * (enregistrement v1). Même à l'état `ready`, la transition reste à
+   * proposer pour la supprimer.
+   */
+  readonly legacyPassphraseEnvelope: boolean;
+  /**
+   * Avertissement non bloquant (ex. transition réussie localement mais
+   * suppression de l'enveloppe serveur échouée : jamais d'enfermement).
+   */
+  readonly warning: string | null;
 }
 
 /** Résultat de la configuration initiale : phrase de secours, affichée une fois. */
 export interface SyncEncryptionSetup {
   readonly recoveryPhrase: string;
+}
+
+/**
+ * Session d'appairage créée par un nouvel appareil : code court à saisir
+ * sur un appareil déjà déverrouillé, ou chaîne QR à scanner/coller.
+ * `fingerprint` (XXXX-XXXX) permet de vérifier visuellement la clé publique
+ * éphémère des deux côtés. Expire vite (5 minutes).
+ */
+export interface SyncPairingStart {
+  readonly sessionId: string;
+  /** Code court affiché, forme `XXXX-XXXX`. */
+  readonly code: string;
+  /** Chaîne QR `dayali-pair:v1:<sessionId>:<code8>:<clé publique>`. */
+  readonly qrPayload: string;
+  readonly fingerprint: string;
+  readonly expiresAt: IsoDateTime;
+}
+
+/** État d'une session d'appairage interrogée par le nouvel appareil. */
+export interface SyncPairingPoll {
+  readonly state: "pending" | "approved" | "expired" | "claimed";
+}
+
+/**
+ * Session d'appairage retrouvée par l'appareil approbateur (saisie du code
+ * court ou collage de la chaîne QR) : à confirmer avant approbation.
+ */
+export interface SyncPairingLookup {
+  readonly sessionId: string;
+  readonly deviceLabel: string;
+  readonly fingerprint: string;
+  readonly expiresAt: IsoDateTime;
 }
 
 /** Paramètres de `syncLink` : URL + clé anon du projet, identifiants du compte. */

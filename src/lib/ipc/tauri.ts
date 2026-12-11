@@ -15,6 +15,9 @@ import type {
   ReminderList,
   SyncEncryptionSetup,
   SyncEncryptionStatus,
+  SyncPairingLookup,
+  SyncPairingPoll,
+  SyncPairingStart,
   SyncReport,
   SyncStatus,
   VaultInfo,
@@ -162,18 +165,28 @@ export const tauriIpc: IpcApi = {
 
   syncEncryptionStatus: () => invoke<SyncEncryptionStatus>("sync_encryption_status"),
 
-  syncSetupEncryption: (passphrase: string, rememberOnDevice = false) =>
-    invoke<SyncEncryptionSetup>("sync_setup_encryption", { passphrase, rememberOnDevice }),
+  syncSetupEncryption: () => invoke<SyncEncryptionSetup>("sync_setup_encryption"),
 
-  syncUnlock: (passphrase: string, rememberOnDevice = false) =>
-    invoke<SyncEncryptionStatus>("sync_unlock", { passphrase, rememberOnDevice }),
+  syncPairingStart: () => invoke<SyncPairingStart>("sync_pairing_start"),
 
-  syncUnlockRecovery: (phrase: string, newPassphrase?: string, rememberOnDevice = false) =>
-    invoke<SyncEncryptionStatus>("sync_unlock_recovery", {
-      phrase,
-      newPassphrase: newPassphrase ?? null,
-      rememberOnDevice,
-    }),
+  syncPairingPoll: (sessionId: string) =>
+    invoke<SyncPairingPoll>("sync_pairing_poll", { sessionId }),
+
+  syncPairingLookup: (codeOrQr: string) =>
+    invoke<SyncPairingLookup>("sync_pairing_lookup", { codeOrQr }),
+
+  syncPairingApprove: (sessionId: string) =>
+    invoke<SyncEncryptionStatus>("sync_pairing_approve", { sessionId }),
+
+  syncRecoverWithPhrase: (phrase: string) =>
+    invoke<SyncEncryptionStatus>("sync_recover_with_phrase", { phrase }),
+
+  syncRegenerateRecovery: () => invoke<SyncEncryptionSetup>("sync_regenerate_recovery"),
+
+  syncTransitionLegacy: (passphrase: string) =>
+    invoke<SyncEncryptionStatus>("sync_transition_legacy", { passphrase }),
+
+  syncRemoveDevice: () => invoke<SyncStatus>("sync_remove_device"),
 
   syncLock: () => invoke<SyncStatus>("sync_lock"),
 

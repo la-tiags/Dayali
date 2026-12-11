@@ -147,8 +147,14 @@ pub fn run() {
             commands::sync::sync_now,
             commands::sync::sync_encryption_status,
             commands::sync::sync_setup_encryption,
-            commands::sync::sync_unlock,
-            commands::sync::sync_unlock_recovery,
+            commands::sync::sync_pairing_start,
+            commands::sync::sync_pairing_poll,
+            commands::sync::sync_pairing_lookup,
+            commands::sync::sync_pairing_approve,
+            commands::sync::sync_recover_with_phrase,
+            commands::sync::sync_regenerate_recovery,
+            commands::sync::sync_transition_legacy,
+            commands::sync::sync_remove_device,
             commands::sync::sync_lock,
         ])
         .run(tauri::generate_context!())

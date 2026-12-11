@@ -36,6 +36,12 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization as _;
 use zeroize::Zeroizing;
 
+/// Appairage d'appareil (protocole p1) : ECDH P-256 + HKDF-SHA256 +
+/// AES-256-GCM, code court, empreinte, QR. Miroir de
+/// `companion/src/lib/pairing-crypto.ts`, vecteurs
+/// `companion/test-vectors/pairing-v1.json`.
+pub mod pairing;
+
 /// Étiquettes AAD par usage. Exactement les mêmes que la PWA : une enveloppe
 /// ne peut pas être rejouée comme un titre, ni l'inverse.
 pub mod aad {
@@ -122,8 +128,11 @@ impl KdfParams {
 #[serde(rename_all = "camelCase")]
 pub struct KeyRecord {
     pub version: u32,
-    pub wrapped_key_passphrase: String,
-    pub passphrase_salt: String,
+    /// Enveloppe phrase de passe (modèle v1 legacy uniquement) : `None` en
+    /// v2, le modèle appairage décidé le 2026-12-11 (docs §12.12) — la
+    /// transition legacy la supprime côté serveur.
+    pub wrapped_key_passphrase: Option<String>,
+    pub passphrase_salt: Option<String>,
     pub wrapped_key_recovery: String,
     pub recovery_salt: String,
     pub kdf_params: KdfParams,
@@ -382,13 +391,13 @@ pub fn create_key_record_deterministic(
     let recovery_kek = derive_kek(recovery_entropy, &recovery_salt, params)?;
     Ok(KeyRecord {
         version: 1,
-        wrapped_key_passphrase: encrypt_bytes(
+        wrapped_key_passphrase: Some(encrypt_bytes(
             &passphrase_kek,
             data_key.as_bytes(),
             aad::WRAP_PASSPHRASE,
             passphrase_iv,
-        )?,
-        passphrase_salt: URL_SAFE_NO_PAD.encode(passphrase_salt),
+        )?),
+        passphrase_salt: Some(URL_SAFE_NO_PAD.encode(passphrase_salt)),
         wrapped_key_recovery: encrypt_bytes(
             &recovery_kek,
             data_key.as_bytes(),
@@ -407,7 +416,7 @@ fn decode_salt(encoded: &str) -> Result<Vec<u8>, CryptoError> {
 }
 
 fn check_record_version(record: &KeyRecord) -> Result<(), CryptoError> {
-    if record.version != 1 {
+    if record.version != 1 && record.version != 2 {
         return Err(CryptoError::InvalidFormat(format!(
             "version d'enregistrement de clés non prise en charge : {}",
             record.version
@@ -436,12 +445,18 @@ pub fn unwrap_with_passphrase(
     passphrase: &str,
 ) -> Result<DataKey, CryptoError> {
     check_record_version(record)?;
+    let (Some(wrapped), Some(salt)) = (&record.wrapped_key_passphrase, &record.passphrase_salt)
+    else {
+        return Err(CryptoError::InvalidFormat(
+            "enregistrement sans enveloppe phrase de passe (modèle appairage v2)".to_string(),
+        ));
+    };
     let kek = derive_kek(
         &passphrase_bytes(passphrase),
-        &decode_salt(&record.passphrase_salt)?,
+        &decode_salt(salt)?,
         &record.kdf_params,
     )?;
-    unwrap(&record.wrapped_key_passphrase, &kek, aad::WRAP_PASSPHRASE)
+    unwrap(wrapped, &kek, aad::WRAP_PASSPHRASE)
 }
 
 /// Déverrouille la clé de données avec l'entropie de la phrase de secours.
@@ -474,13 +489,61 @@ pub fn rewrap_with_passphrase(
         &record.kdf_params,
     )?;
     let mut updated = record.clone();
-    updated.wrapped_key_passphrase = encrypt_bytes(
+    updated.wrapped_key_passphrase = Some(encrypt_bytes(
         &kek,
         data_key.as_bytes(),
         aad::WRAP_PASSPHRASE,
         random_bytes()?,
+    )?);
+    updated.passphrase_salt = Some(URL_SAFE_NO_PAD.encode(passphrase_salt));
+    Ok(updated)
+}
+
+/// Crée l'enregistrement **version 2** du premier appareil (modèle
+/// appairage, docs §12.12) : seule l'enveloppe phrase de secours subsiste
+/// côté serveur, aucune phrase de passe. La clé de données vit sur les
+/// appareils appairés.
+pub fn create_key_record_without_passphrase(
+    data_key: &DataKey,
+    recovery_entropy: &[u8],
+    params: &KdfParams,
+) -> Result<KeyRecord, CryptoError> {
+    let recovery_salt: [u8; SALT_LENGTH] = random_bytes()?;
+    let recovery_kek = derive_kek(recovery_entropy, &recovery_salt, params)?;
+    Ok(KeyRecord {
+        version: 2,
+        wrapped_key_passphrase: None,
+        passphrase_salt: None,
+        wrapped_key_recovery: encrypt_bytes(
+            &recovery_kek,
+            data_key.as_bytes(),
+            aad::WRAP_RECOVERY,
+            random_bytes()?,
+        )?,
+        recovery_salt: URL_SAFE_NO_PAD.encode(recovery_salt),
+        kdf_params: params.clone(),
+    })
+}
+
+/// Ré-enveloppe la clé de données avec une **nouvelle** phrase de secours
+/// (régénération après récupération) : nouveau sel, enveloppe phrase de
+/// passe éventuelle et version inchangées. L'ancienne phrase devient morte.
+pub fn rewrap_with_recovery(
+    record: &KeyRecord,
+    data_key: &DataKey,
+    new_recovery_entropy: &[u8],
+) -> Result<KeyRecord, CryptoError> {
+    check_record_version(record)?;
+    let recovery_salt: [u8; SALT_LENGTH] = random_bytes()?;
+    let kek = derive_kek(new_recovery_entropy, &recovery_salt, &record.kdf_params)?;
+    let mut updated = record.clone();
+    updated.wrapped_key_recovery = encrypt_bytes(
+        &kek,
+        data_key.as_bytes(),
+        aad::WRAP_RECOVERY,
+        random_bytes()?,
     )?;
-    updated.passphrase_salt = URL_SAFE_NO_PAD.encode(passphrase_salt);
+    updated.recovery_salt = URL_SAFE_NO_PAD.encode(recovery_salt);
     Ok(updated)
 }
 
@@ -604,7 +667,9 @@ mod tests {
             &fast_params(),
         )
         .unwrap();
-        assert!(is_encrypted(&record.wrapped_key_passphrase));
+        assert!(is_encrypted(
+            record.wrapped_key_passphrase.as_deref().unwrap()
+        ));
         let unlocked = unwrap_with_passphrase(&record, "phrase de passe éè").unwrap();
         // Même clé : elle déchiffre ce que l'originale a chiffré.
         let stored = encrypt_text(&key, "Titre secret", aad::REMINDER_TITLE).unwrap();
