@@ -1,0 +1,46 @@
+/*
+ * Jetons de design DayaliCompagnon — repris de l'app bureau
+ * (src/styles/tokens.css) : palette neutre chaude teintée par l'accent,
+ * thème sombre. La PWA n'a pas (encore) le réglage d'accent du bureau :
+ * l'accent par défaut est figé ici.
+ */
+
+:root {
+  color-scheme: dark;
+
+  --accent-base: #e08a52;
+
+  --font-sans:
+    "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --color-bg: color-mix(in srgb, var(--accent-base) 8%, #0b0a09);
+  --color-bg-elevated: color-mix(in srgb, var(--accent-base) 11%, #141310);
+  --color-surface: color-mix(in srgb, var(--accent-base) 14%, #191714);
+  --color-surface-hover: color-mix(in srgb, var(--accent-base) 18%, #221f1a);
+  --color-border: color-mix(in srgb, var(--accent-base) 34%, #4a4438);
+  --color-border-strong: color-mix(in srgb, var(--accent-base) 44%, #5f584a);
+
+  --color-text: color-mix(in srgb, var(--accent-base) 8%, #f4f0e8);
+  --color-text-muted: color-mix(in srgb, var(--accent-base) 12%, #cfc8bb);
+  --color-text-faint: color-mix(in srgb, var(--accent-base) 14%, #b3aa9b);
+
+  --color-accent: var(--accent-base);
+  --color-accent-strong: color-mix(in srgb, var(--accent-base) 70%, white);
+  --color-accent-text: color-mix(in srgb, var(--accent-base) 65%, white);
+  --color-on-accent: #17150f;
+
+  --color-focus: color-mix(in srgb, var(--accent-base) 60%, white);
+  --color-danger: #f2b8b5;
+  --color-danger-bg: #3a1f1d;
+  --color-danger-border: #8c4b45;
+  --color-warning: #ffd9a0;
+  --color-warning-bg: #33270f;
+  --color-warning-border: #8a6a2f;
+  --color-success: #9bd6a1;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+}

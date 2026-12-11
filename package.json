@@ -14,6 +14,7 @@
     "lint": "biome ci .",
     "format": "biome format --write .",
     "verify": "pnpm lint && node scripts/generate-contracts.mjs --check --ts-only && pnpm typecheck && pnpm test && pnpm build && cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo check && cargo test",
+    "verify:companion": "pnpm --filter dayali-companion test && pnpm --filter dayali-companion typecheck && pnpm --filter dayali-companion build",
     "screenshots": "playwright test",
     "prepare": "node scripts/install-hooks.mjs",
     "generate:contracts": "node scripts/generate-contracts.mjs",

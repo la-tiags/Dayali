@@ -1,6 +1,10 @@
 # DayaliCompagnon — conception de la synchronisation Supabase
 
-**Statut :** tranche 1 en cours (rappels, moteur Rust + liaison vault + Réglages).
+**Statut :** tranche 1 terminée et poussée sur `main` (`4235d3d`) ; phase 2
+tranche 1 en cours (PWA `companion/` + chiffrement de bout en bout dès
+l'inscription, voir §12). **Gel en vigueur** (décision Tiago, 2026-12-11) :
+aucun vrai vault lié, aucun utilisateur invité tant que le bureau ne chiffre
+pas lui aussi — tests avec des utilisateurs jetables uniquement.
 **Références :** audit du 2026-12-08 (`~/workspace/dayali-audit-2026-12-08.md`,
 commit `f5f2fc8`) ; état actuel du dépôt : `HEAD 182c01a` (5 commits de Claude
 depuis l'audit, voir §1).
@@ -290,12 +294,11 @@ synchro `user_id, updated_at`). Privilèges Data API vérifiés : `authenticated
 a SELECT/INSERT/UPDATE/DELETE sur les deux tables, `anon` a SELECT mais
 aucune politique — donc 0 ligne sans JWT.
 
-Limite de cette vérification : le niveau REST (PostgREST avec JWT réels)
-n'a pas pu être testé, faute de clé `anon` accessible — `get_publishable_keys`
-(MCP) et `GET /v1/projects/{ref}/api-keys` (API de gestion) sont refusés
-(403, scopes manquants : `api_gateway_keys_read`). À refaire avec la clé
-`anon` copiée depuis le tableau de bord (Settings → API) ou après
-ré-autorisation des connexions avec le scope manquant.
+Vérification REST (faite le 2026-12-11 avec la clé publishable fournie par
+Tiago) : 9/9 cas passent avec de vrais JWT — lectures anonymes vides sur les
+deux tables, isolation A/B complète, insertion au nom d'autrui et
+réassignation de `user_id` refusées (403/42501). Utilisateurs de test créés
+et supprimés via SQL, aucun email envoyé, tables revenues à vide.
 
 ---
 
@@ -484,7 +487,7 @@ un détail de configuration, c'est une partie du produit.
 |---|---|---|
 | **0** | Trous de l'audit (journal, listes, `dayStartHour`) | Claude, en cours |
 | **1** | Cette tranche : migration SQL, liaison liée au vault, session dans le trousseau du système, moteur Rust rappels (push/pull, conflits, suppressions douces), IPC + Réglages (lier / délier / synchroniser maintenant), tests | En cours |
-| **2** | PWA mobile en lecture (jour, tâches, agenda), puis écriture tâches (cocher, créer, renommer) ; moteur agenda côté bureau (passerelle ICS → `agenda_events`, application des éditions mobiles) ; synchro des définitions de listes ; colonne `notes` ; connexion bureau par fenêtre navigateur (magic link / OAuth) | À faire |
+| **2** | PWA mobile en lecture (jour, tâches, agenda), puis écriture tâches (cocher, créer, renommer) ; moteur agenda côté bureau (passerelle ICS → `agenda_events`, application des éditions mobiles) ; synchro des définitions de listes ; colonne `notes` ; connexion bureau par fenêtre navigateur (magic link / OAuth) | Tranche 1 en cours : scaffold PWA + auth + E2E dès l'inscription + lecture des rappels (§12). Écriture, agenda, listes, notes : tranches suivantes |
 | **3** | Notifications push web (Edge Function + web-push), cache hors ligne PWA, synchro automatique (à l'ouverture du vault, puis périodique — sans jamais bloquer l'ouverture en cas d'erreur réseau), bouton « Supprimer mon compte » côté PWA | À faire |
 
 La synchro **manuelle** est volontaire en tranche 1 : une synchro automatique
@@ -494,12 +497,13 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
 
 ## 9. Limites honnêtes
 
-- **Données en clair chez Supabase.** Les titres, échéances et statuts sont
-  lisibles par quiconque accède à la base (opérateur, sauvegarde, injonction).
-  Pas de chiffrement de bout en bout dans cette tranche. Le vault local n'est
-  pas chiffré non plus (audit point 6) : la synchro n'abaisse pas le niveau
-  local, elle l'étend au serveur. Le chiffrement côté client (champ par champ)
-  est une piste de phase 3, pas un prérequis.
+- **Données en clair chez Supabase — en cours de résolution, gel en attendant.**
+  Décision Tiago (2026-12-11) : chiffrement de bout en bout dès l'inscription
+  de la PWA (§12), parce qu'il ne veut pas pouvoir voir les données des
+  utilisateurs en tant qu'opérateur. Tant que le bureau ne chiffre pas lui
+  aussi, **aucun vrai vault ne doit être lié et aucun utilisateur invité** :
+  la synchro en clair commencerait dès le premier lien réel, et chiffrer
+  après ne rattraperait pas ce qui aurait été synchronisé en clair.
 - **RLS est la seule barrière entre utilisateurs.** Les politiques sont dans
   la migration et doivent être vérifiées après application (`SELECT` avec un
   autre `user_id` doit revenir vide). Une RLS mal posée = fuite. Avec de
@@ -530,7 +534,6 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
 - Journal, notes, photos d'accueil, projets, citations, fichiers du vault :
   pas de synchronisation, pas de lecture distante.
 - App iOS / Android native.
-- Chiffrement de bout en bout (piste future, §9).
 - Synchro automatique, temps réel, résolution de conflits interactive.
 - Collaboration / partage entre utilisateurs : un compte Supabase = un
   utilisateur = ses vaults. Pas de partage.
@@ -579,6 +582,11 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
 
 ### 11.3 Premier lien
 
+> ⚠️ **Gel (2026-12-11)** : ne pas lier de vrai vault ni inviter
+> d'utilisateur avant que le bureau chiffre/déchiffre (§12.5). Les étapes
+> ci-dessous restent la procédure cible une fois le gel levé ; d'ici là,
+> tests avec vault et comptes jetables uniquement.
+
 5. Créer un compte : en tranche 1, l'inscription se fait depuis le tableau
    de bord Supabase (Authentication → Add user) ou depuis la future PWA ;
    le bureau ne fait que la connexion.
@@ -591,3 +599,136 @@ qui échoue ne doit jamais empêcher d'ouvrir le vault ni de travailler.
 8. Sur une deuxième machine : ouvrir le même vault, constater que la
    liaison est connue mais que la session est absente, se reconnecter avec
    le même compte, synchroniser.
+
+---
+
+## 12. Phase 2 tranche 1 — PWA + chiffrement de bout en bout (E2E)
+
+Décisions Tiago (2026-12-11, fermes) : E2E **dès l'inscription** de la PWA ;
+il ne veut pas pouvoir voir les données des utilisateurs en tant
+qu'opérateur ; utilisateurs possiblement 100 % web (la clé naît côté
+client) ; hébergement GitHub Pages pour commencer (app statique, Supabase =
+backend). **Gel** en attendant que le bureau chiffre : aucun vrai vault lié,
+aucun utilisateur invité, tests avec des utilisateurs jetables.
+
+### 12.1 PWA `companion/`
+
+- Package pnpm workspace `dayali-companion` (Vite + React 19 + TypeScript,
+  mêmes versions que le bureau), UI mobile-first en français, tokens de
+  design repris du bureau (thème sombre, accent par défaut figé).
+- Installable : manifest (URL relatives, base `/Dayali/` sur Pages) +
+  service worker écrit à la main — cache de l'app shell uniquement, aucune
+  donnée utilisateur en cache, requêtes Supabase jamais interceptées.
+- Auth email + mot de passe (`supabase-js` épinglé, session persistée,
+  déconnexion). Magic link et Google : hors périmètre de cette tranche.
+- Lecture des rappels, titres déchiffrés côté client, tri local. **Pas
+  d'écriture PWA** dans cette tranche (création, « marquer fait » ensuite).
+- Configuration par variables d'environnement (`VITE_SUPABASE_URL`,
+  `VITE_SUPABASE_PUBLISHABLE_KEY`, `.env.example` versionné — clé
+  publishable publique par conception). Workflow GitHub Pages
+  (`.github/workflows/companion-pages.yml`) en **déclenchement manuel
+  uniquement** : l'activation Pages est le clic de Tiago, rien ne se déploie
+  tout seul pendant le gel.
+- La chaîne bureau `pnpm verify` lint aussi `companion/src` (Biome) ;
+  `pnpm verify:companion` enchaîne tests + typecheck + build PWA. Le
+  workflow CI `verify.yml` n'a pas été modifié dans cette tranche.
+
+### 12.2 Modèle de clés
+
+- **Clé de données par utilisateur** : 256 bits aléatoires générés côté
+  client (WebCrypto) à la configuration du chiffrement — première session
+  sans enregistrement de clés, ce qui couvre la confirmation d'email
+  activée (pas de session à l'inscription) comme les comptes créés depuis
+  le dashboard. Elle ne quitte jamais l'appareil en clair.
+- **Deux enveloppes** (table `user_keys`, migration
+  `0002_e2e_keys.sql`) : la clé de données chiffrée en AES-256-GCM par une
+  clé dérivée de la **phrase de passe** de l'utilisateur, et par une clé
+  dérivée de l'entropie de sa **phrase de secours** (12 mots BIP39 français,
+  128 bits, affichée une seule fois avec confirmation explicite).
+- **Dérivation Argon2id** (hash-wasm, choisi contre libsodium-wrappers pour
+  le poids du bundle : Argon2 seul tree-shaké, AES-GCM natif WebCrypto) :
+  64 Mio, 3 itérations, parallélisme 1, sortie 32 octets, sel aléatoire de
+  16 octets par enveloppe. Paramètres stockés (`kdf_params`) pour évoluer.
+  Phrase de passe normalisée NFKC avant dérivation ; l'entropie de secours
+  (octets bruts) est l'entrée de dérivation, pas la phrase elle-même.
+- **Déverrouillage** : phrase de passe, ou phrase de secours suivie d'une
+  proposition de nouvelle phrase de passe (ré-enveloppement, enveloppe de
+  secours inchangée). Clé déverrouillée **en mémoire seulement** dans cette
+  tranche — pas d'IndexedDB ; le cache appareil pour le déchiffrage par le
+  service worker (notifications push avec titre) viendra en phase 3.
+- Perte phrase de passe + phrase de secours = copie synchronisée
+  illisible, pour tout le monde, opérateur compris. Le vault bureau reste
+  lisible en local ; les utilisateurs 100 % web jouent tout ou rien.
+
+### 12.3 Format chiffré et ce qui reste en clair
+
+Format de stockage (titres et enveloppes) :
+`e1.` + base64url(iv 12 octets || ciphertext || étiquette GCM), IV aléatoire
+par enregistrement, données associées (AAD) par usage
+(`dayali-companion:reminder-title:v1`, `…:agenda-title:v1`,
+`…:wrap:passphrase:v1`, `…:wrap:recovery:v1`). Le préfixe versionne le
+format et distingue le chiffré du clair hérité : la lecture PWA tolère les
+titres en clair écrits par le bureau (badge « non chiffré »), l'écriture
+chiffrera.
+
+| En clair (serveur) | Pourquoi |
+|---|---|
+| `id`, `user_id`, `vault_id` | identité, RLS, distinction des vaults |
+| `due_at`, `done`, `list_id`, `sort_key` | tri, déclenchement push à l'heure (contenu générique, titre déchiffré sur l'appareil en phase 3) |
+| `updated_at`, `deleted_at` | curseurs de synchro, suppressions douces |
+| `agenda_events.start_at` / `end_at` | **décision ouverte** (voir §12.6) : en clair = emploi du temps lisible même titres chiffrés |
+| enveloppes + sels + `kdf_params` (`user_keys`) | inutilisables sans phrase de passe ni phrase de secours |
+
+Chiffré : `reminders.title`, `agenda_events.title` (et `notes` quand la
+colonne existera). La migration 0002 supprime les contraintes de longueur
+200/300 sur les titres (un titre chiffré encodé les dépasse) ; la borne
+métier en clair reste appliquée côté client avant chiffrement. Aucun
+plafond de remplacement n'est posé pour l'instant (anti-abus à envisager).
+
+### 12.4 Table `user_keys` et vérification
+
+Migration `0002_e2e_keys.sql` appliquée au projet réel le 2026-12-11 :
+`user_id` PK FK `auth.users` ON DELETE CASCADE, `version`, deux enveloppes
++ sels, `kdf_params` jsonb, timestamps + trigger `updated_at`. RLS mêmes
+règles que §4.3 (TO authenticated + prédicat, UPDATE USING + WITH CHECK,
+aucune fonction SECURITY DEFINER, aucune vue).
+
+Vérification du 2026-12-11 : `get_advisors` sécurité **0 alerte** ;
+politiques relues dans `pg_policies` (4 politiques, prédicats exacts) ;
+contraintes de longueur titre confirmées supprimées ; matrice REST avec
+deux utilisateurs jetables (créés/supprimés via SQL, aucun email) :
+**10/10** — lecture anonyme `user_keys` = 0 ligne, insertion/lecture/
+mise à jour propres OK, l'autre utilisateur ne voit rien (0 ligne),
+insertion au nom d'autrui et réassignation refusées (403/42501),
+suppression croisée 0 ligne, titre chiffré simulé de 423 caractères
+accepté. Nettoyage complet, tables revenues à vide.
+
+### 12.5 Contrat bureau — à faire avant la levée du gel
+
+Le moteur de synchro bureau écrit encore les titres **en clair** et ne sait
+ni chiffrer ni déchiffrer. Avant de lier un vrai vault ou d'inviter un
+utilisateur, le bureau devra, dans le même format `e1.…` et les mêmes AAD :
+
+1. déverrouiller la clé de données (phrase de passe à la liaison ou à
+   l'ouverture, clé gardée en mémoire / trousseau — à concevoir) ;
+2. chiffrer les titres au push, déchiffrer au pull (tolérer le clair
+   hérité en lecture) ;
+3. gérer la configuration des clés si le compte n'en a pas encore
+   (utilisateur bureau d'abord, web ensuite — ou l'inverse).
+
+D'ici là : **gel** — aucun vrai vault lié, aucun invité. La PWA se teste
+avec des comptes jetables ; un compte de test peut créer ses clés et lire
+des rappels de test chiffrés insérés à la main, rien de réel ne transite.
+
+### 12.6 Décisions ouvertes
+
+- **Horaires d'agenda** : `start_at`/`end_at` en clair (tri et push
+  simples, emploi du temps lisible par l'opérateur) ou chiffrés (tri local,
+  push agenda générique ou impossible à l'heure) ? À trancher avant le
+  moteur agenda (phase 2, tranche agenda).
+- **E2E par défaut ou en option** : dans cette tranche, le chiffrement est
+  **obligatoire** à l'inscription PWA, sans opt-out. À confirmer comme
+  posture produit (recommandé : défaut, vu la motivation opérateur).
+- Plafond anti-abus sur la longueur des titres stockés (voir §12.3).
+- Cache appareil de la clé pour le service worker (phase 3, push) :
+  compromis sécurité/confort à documenter le moment venu.

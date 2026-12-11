@@ -6,6 +6,9 @@
     "includes": [
       "src/**",
       "tests/**",
+      "companion/src/**",
+      "companion/vite.config.ts",
+      "companion/vitest.config.ts",
       "vite.config.ts",
       "vitest.config.ts",
       "!src/lib/schemas/generated"
