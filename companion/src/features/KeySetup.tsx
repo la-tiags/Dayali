@@ -157,7 +157,7 @@ export function KeySetup({ supabase, userId, onDone }: KeySetupProps) {
           />
         </label>
         <button className="button button-primary" type="submit" disabled={busy}>
-          {busy ? "Création de vos clés…" : "Créer mes clés de chiffrement"}
+          {busy ? "Activation du chiffrement…" : "Activer le chiffrement"}
         </button>
       </form>
     </section>

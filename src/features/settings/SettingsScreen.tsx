@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { SettingToggle } from "../../components/ui/SettingToggle";
+import { isWebShell } from "../../lib/capabilities";
 import type { NotificationSettings as NotificationSettingsValue } from "../../lib/notifications";
 import {
   ACCENT_GROUPS,
@@ -67,6 +68,10 @@ export function SettingsScreen({
   const updatesSectionId = useId();
   const aboutSectionId = useId();
   const launchToggleId = useId();
+  // Coquille web : vault local, flux ICS, liaison de synchro, notifications
+  // natives et mises à jour n'ont pas d'équivalent navigateur — sections
+  // masquées plutôt que simulées (docs/DAYALI-COMPAGNON.md §12.8).
+  const web = isWebShell();
 
   return (
     <section className={styles.screen} aria-labelledby={titleId}>
@@ -75,30 +80,36 @@ export function SettingsScreen({
           <h1 className={styles.title} id={titleId}>
             Réglages
           </h1>
-          <p className={styles.meta}>Configuration de l'application et gestion du vault actif.</p>
+          <p className={styles.meta}>
+            {web
+              ? "Configuration de l'application sur cet appareil."
+              : "Configuration de l'application et gestion du vault actif."}
+          </p>
         </div>
       </header>
 
-      <section className={styles.card} aria-labelledby={vaultSectionId}>
-        <h2 className={styles.sectionTitle} id={vaultSectionId}>
-          Vault actuel
-        </h2>
-        <div className={styles.vaultDetails}>
-          <div className={styles.vaultInfo}>
-            <p className={styles.vaultNameLabel}>
-              Nom : <strong>{vaultName}</strong>
-            </p>
-            <p className={styles.vaultPathLabel}>
-              Chemin : <code className={styles.code}>{vaultPath}</code>
-            </p>
+      {web ? null : (
+        <section className={styles.card} aria-labelledby={vaultSectionId}>
+          <h2 className={styles.sectionTitle} id={vaultSectionId}>
+            Vault actuel
+          </h2>
+          <div className={styles.vaultDetails}>
+            <div className={styles.vaultInfo}>
+              <p className={styles.vaultNameLabel}>
+                Nom : <strong>{vaultName}</strong>
+              </p>
+              <p className={styles.vaultPathLabel}>
+                Chemin : <code className={styles.code}>{vaultPath}</code>
+              </p>
+            </div>
+            <div className={styles.vaultActions}>
+              <Button size="sm" variant="secondary" onClick={onOpenVaultChooser} disabled={busy}>
+                Changer de vault
+              </Button>
+            </div>
           </div>
-          <div className={styles.vaultActions}>
-            <Button size="sm" variant="secondary" onClick={onOpenVaultChooser} disabled={busy}>
-              Changer de vault
-            </Button>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <section className={styles.card} aria-labelledby={prefsSectionId}>
         <h2 className={styles.sectionTitle} id={prefsSectionId}>
@@ -184,52 +195,60 @@ export function SettingsScreen({
         />
       </section>
 
-      <section className={styles.card} aria-labelledby={calendarsSectionId}>
-        <h2 className={styles.sectionTitle} id={calendarsSectionId}>
-          Calendriers en ligne
-        </h2>
-        <CalendarFeedsPanel />
-      </section>
+      {web ? null : (
+        <>
+          <section className={styles.card} aria-labelledby={calendarsSectionId}>
+            <h2 className={styles.sectionTitle} id={calendarsSectionId}>
+              Calendriers en ligne
+            </h2>
+            <CalendarFeedsPanel />
+          </section>
 
-      <section className={styles.card} aria-labelledby={syncSectionId}>
-        <h2 className={styles.sectionTitle} id={syncSectionId}>
-          Synchronisation (DayaliCompagnon)
-        </h2>
-        <SyncPanel />
-      </section>
+          <section className={styles.card} aria-labelledby={syncSectionId}>
+            <h2 className={styles.sectionTitle} id={syncSectionId}>
+              Synchronisation (DayaliCompagnon)
+            </h2>
+            <SyncPanel />
+          </section>
 
-      <section className={styles.card} aria-labelledby={notificationsSectionId}>
-        <h2 className={styles.sectionTitle} id={notificationsSectionId}>
-          Notifications
-        </h2>
-        {notifications ? (
-          <NotificationSettings
-            settings={notifications}
-            disabled={busy}
-            onChange={onNotificationsChange}
-          />
-        ) : (
-          <DelayedStatus>
-            <p className={styles.hint}>Chargement des préférences…</p>
-          </DelayedStatus>
-        )}
-      </section>
+          <section className={styles.card} aria-labelledby={notificationsSectionId}>
+            <h2 className={styles.sectionTitle} id={notificationsSectionId}>
+              Notifications
+            </h2>
+            {notifications ? (
+              <NotificationSettings
+                settings={notifications}
+                disabled={busy}
+                onChange={onNotificationsChange}
+              />
+            ) : (
+              <DelayedStatus>
+                <p className={styles.hint}>Chargement des préférences…</p>
+              </DelayedStatus>
+            )}
+          </section>
 
-      <section className={styles.card} aria-labelledby={updatesSectionId}>
-        <h2 className={styles.sectionTitle} id={updatesSectionId}>
-          Mises à jour
-        </h2>
-        <UpdatesPanel />
-      </section>
+          <section className={styles.card} aria-labelledby={updatesSectionId}>
+            <h2 className={styles.sectionTitle} id={updatesSectionId}>
+              Mises à jour
+            </h2>
+            <UpdatesPanel />
+          </section>
+        </>
+      )}
 
       <section className={styles.card} aria-labelledby={aboutSectionId}>
         <h2 className={styles.sectionTitle} id={aboutSectionId}>
           Informations et crédits
         </h2>
         <div className={styles.aboutContent}>
-          <p className={styles.versionText}>Dayali — Version {version}</p>
+          <p className={styles.versionText}>
+            {web ? "DayaliCompagnon — interface web" : `Dayali — Version ${version}`}
+          </p>
           <p className={styles.legalText}>
-            Poste de pilotage personnel. Tous les fichiers vivent dans votre vault local.
+            {web
+              ? "Poste de pilotage personnel. Vos rappels sont chiffrés de bout en bout."
+              : "Poste de pilotage personnel. Tous les fichiers vivent dans votre vault local."}
           </p>
           <div className={styles.creditsBlock} data-testid="settings-credits">
             <h3 className={styles.creditsTitle}>Crédits et licences</h3>

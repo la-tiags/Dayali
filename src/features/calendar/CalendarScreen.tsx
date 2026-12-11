@@ -13,6 +13,7 @@ import {
   localInputToInstant,
   weekStartFor,
 } from "../../lib/agenda";
+import { isWebShell } from "../../lib/capabilities";
 import type {
   CalendarItem,
   FeedNote,
@@ -1187,11 +1188,13 @@ export function CalendarScreen({
             {loading ? null : countLabel(agenda.items.length, "événement")}
           </p>
         </div>
-        <div className={styles.headerActions}>
-          <Button variant="primary" onClick={openCreateForm}>
-            Nouvel événement
-          </Button>
-        </div>
+        {isWebShell() ? null : (
+          <div className={styles.headerActions}>
+            <Button variant="primary" onClick={openCreateForm}>
+              Nouvel événement
+            </Button>
+          </div>
+        )}
       </header>
 
       <section className={styles.viewToolbar} aria-label="Commandes du calendrier">
@@ -1660,8 +1663,9 @@ export function CalendarScreen({
           <div className={styles.empty} role="status">
             <p>Aucun événement du jour ni dans les 30 jours suivants.</p>
             <p className={styles.emptyHint}>
-              Cliquez sur « Nouvel événement » pour en créer un ; il sera enregistré dans le
-              calendrier local du vault.
+              {isWebShell()
+                ? "L'agenda n'est pas encore synchronisé : il arrivera dans une prochaine tranche. En attendant, il reste dans l'application bureau."
+                : "Cliquez sur « Nouvel événement » pour en créer un ; il sera enregistré dans le calendrier local du vault."}
             </p>
           </div>
         ) : viewMode === "list" ? (

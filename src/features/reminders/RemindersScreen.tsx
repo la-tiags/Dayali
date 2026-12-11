@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Button } from "../../components/ui/Button";
 import { DelayedStatus } from "../../components/ui/DelayedStatus";
 import { Icon } from "../../components/ui/Icon";
+import { isWebShell } from "../../lib/capabilities";
 import type { LocalDate, Reminder, ReminderList } from "../../lib/contracts/types";
 import { formatLocalDate, logicalDay } from "../../lib/day";
 import { userMessage } from "../../lib/ipc/errors";
@@ -56,6 +57,10 @@ export function RemindersScreen({
   const deleteReminder = useAppStore((state) => state.deleteReminder);
   const saveReminderList = useAppStore((state) => state.saveReminderList);
 
+  // Coquille web : notes, priorité et définitions de listes ne sont pas
+  // synchronisées (docs/DAYALI-COMPAGNON.md §5.5) — champs masqués plutôt
+  // que faussement enregistrables (perte silencieuse).
+  const web = isWebShell();
   const clock = useClock(30_000);
   const now = injectedNow ?? clock;
   const resolvedZone = resolveTimeZone(injectedTimeZone ?? systemTimeZone());
@@ -283,12 +288,12 @@ export function RemindersScreen({
       reminder: {
         ...inspectingReminder,
         title: cleanTitle,
-        notes: editNotes.trim() ? editNotes : null,
+        notes: web ? inspectingReminder.notes : editNotes.trim() ? editNotes : null,
         dueDate: editDueDate || null,
         dueTime: editDueDate && editDueTime ? editDueTime : null,
         dueTimeZone: editDueDate && editDueTime ? timeZone : null,
-        priority: editPriority,
-        listId: editListId || inspectingReminder.listId,
+        priority: web ? (inspectingReminder.priority ?? null) : editPriority,
+        listId: web ? inspectingReminder.listId : editListId || inspectingReminder.listId,
         updatedAt: now.toISOString(),
       },
     });
@@ -399,7 +404,7 @@ export function RemindersScreen({
               {l.name}
             </Button>
           ))}
-          {isCreatingList ? (
+          {web ? null : isCreatingList ? (
             <form className={styles.createListInline} onSubmit={(e) => void handleCreateList(e)}>
               <input
                 type="text"
@@ -495,23 +500,25 @@ export function RemindersScreen({
               onChange={(e) => setQuickDate(e.target.value)}
             />
           </div>
-          <div className={styles.quickMetaField}>
-            <label className={styles.quickMetaLabel} htmlFor={quickListFieldId}>
-              Dans la liste
-            </label>
-            <select
-              id={quickListFieldId}
-              className={styles.quickMetaInput}
-              value={quickTargetListId}
-              onChange={(e) => setQuickListId(e.target.value)}
-            >
-              {availableLists.map((list) => (
-                <option key={list.id} value={list.id}>
-                  {list.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {web ? null : (
+            <div className={styles.quickMetaField}>
+              <label className={styles.quickMetaLabel} htmlFor={quickListFieldId}>
+                Dans la liste
+              </label>
+              <select
+                id={quickListFieldId}
+                className={styles.quickMetaInput}
+                value={quickTargetListId}
+                onChange={(e) => setQuickListId(e.target.value)}
+              >
+                {availableLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
         {formError ? (
           <p className={styles.formError} role="alert" aria-live="polite">
@@ -665,23 +672,25 @@ export function RemindersScreen({
                 />
               </div>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="adv-list">
-                  Liste
-                </label>
-                <select
-                  id="adv-list"
-                  className={styles.input}
-                  value={editListId}
-                  onChange={(e) => setEditListId(e.target.value)}
-                >
-                  {availableLists.map((list) => (
-                    <option key={list.id} value={list.id}>
-                      {list.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {web ? null : (
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="adv-list">
+                    Liste
+                  </label>
+                  <select
+                    id="adv-list"
+                    className={styles.input}
+                    value={editListId}
+                    onChange={(e) => setEditListId(e.target.value)}
+                  >
+                    {availableLists.map((list) => (
+                      <option key={list.id} value={list.id}>
+                        {list.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="adv-duedate">
@@ -713,39 +722,48 @@ export function RemindersScreen({
                 />
               </div>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="adv-priority">
-                  Priorité
-                </label>
-                <select
-                  id="adv-priority"
-                  className={styles.input}
-                  value={editPriority ?? ""}
-                  onChange={(e) =>
-                    setEditPriority(
-                      e.target.value ? (e.target.value as "low" | "medium" | "high") : null,
-                    )
-                  }
-                >
-                  <option value="">Aucune</option>
-                  <option value="low">Basse</option>
-                  <option value="medium">Moyenne</option>
-                  <option value="high">Haute</option>
-                </select>
-              </div>
+              {web ? (
+                <p className={styles.emptyHint}>
+                  Notes, priorité et listes : disponibles dans l'application bureau, leur
+                  synchronisation arrive dans une prochaine tranche.
+                </p>
+              ) : (
+                <>
+                  <div className={styles.field}>
+                    <label className={styles.label} htmlFor="adv-priority">
+                      Priorité
+                    </label>
+                    <select
+                      id="adv-priority"
+                      className={styles.input}
+                      value={editPriority ?? ""}
+                      onChange={(e) =>
+                        setEditPriority(
+                          e.target.value ? (e.target.value as "low" | "medium" | "high") : null,
+                        )
+                      }
+                    >
+                      <option value="">Aucune</option>
+                      <option value="low">Basse</option>
+                      <option value="medium">Moyenne</option>
+                      <option value="high">Haute</option>
+                    </select>
+                  </div>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="adv-notes">
-                  Notes (markdown)
-                </label>
-                <textarea
-                  id="adv-notes"
-                  className={styles.textarea}
-                  value={editNotes}
-                  rows={4}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                />
-              </div>
+                  <div className={styles.field}>
+                    <label className={styles.label} htmlFor="adv-notes">
+                      Notes (markdown)
+                    </label>
+                    <textarea
+                      id="adv-notes"
+                      className={styles.textarea}
+                      value={editNotes}
+                      rows={4}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
 
               <div className={styles.formActions}>
                 <Button type="submit" size="sm" variant="primary" disabled={savingEdit}>

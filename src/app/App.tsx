@@ -7,6 +7,7 @@ import { router } from "@/app/router";
 import { DayRolloverWatcher } from "@/features/day/DayRolloverWatcher";
 import { NotificationScheduler } from "@/features/notifications/NotificationScheduler";
 import { UpdateToast } from "@/features/updates/UpdateToast";
+import { isWebShell } from "@/lib/capabilities";
 import { useUpdaterStore } from "@/stores/updater.store";
 
 /** Délai avant la vérification de fond : on laisse d'abord l'écran d'accueil se poser. */
@@ -32,14 +33,17 @@ function UpdaterBootstrap() {
  * contrairement à SPEC §6. L'`ErrorBoundary` évite aussi une fenêtre blanche.
  */
 export function App() {
+  // Coquille web (DayaliCompagnon) : pas de notifications natives ni de
+  // mises à jour applicatives dans le navigateur (push web = phase 3).
+  const web = isWebShell();
   return (
     <Providers>
       <BootstrapGate>
         <AppearanceSync />
         <DayRolloverWatcher />
-        <NotificationScheduler />
+        {web ? null : <NotificationScheduler />}
         <RouterProvider router={router} />
-        <UpdaterBootstrap />
+        {web ? null : <UpdaterBootstrap />}
       </BootstrapGate>
     </Providers>
   );

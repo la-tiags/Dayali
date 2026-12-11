@@ -1,1 +1,61 @@
-{"compilerOptions":{"allowImportingTsExtensions":false,"exactOptionalPropertyTypes":true,"isolatedModules":true,"jsx":"react-jsx","lib":["ES2022","DOM","DOM.Iterable"],"module":"ESNext","moduleResolution":"Bundler","noEmit":true,"noFallthroughCasesInSwitch":true,"noUncheckedIndexedAccess":true,"noUnusedLocals":true,"noUnusedParameters":true,"outDir":"dist","resolveJsonModule":true,"skipLibCheck":true,"strict":true,"target":"ES2022"},"exclude":["node_modules","dist"],"include":["src","vite.config.ts","vitest.config.ts"]}
+{
+  "compilerOptions": {
+    "allowImportingTsExtensions": false,
+    "exactOptionalPropertyTypes": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "outDir": "dist",
+    "paths": {
+      "@/*": [
+        "../src/*"
+      ],
+      "@tauri-apps/api/app": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/api/core": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/plugin-dialog": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/plugin-notification": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/plugin-opener": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/plugin-process": [
+        "./src/stubs/tauri.ts"
+      ],
+      "@tauri-apps/plugin-updater": [
+        "./src/stubs/tauri.ts"
+      ]
+    },
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "rootDir": ".."
+  },
+  "exclude": [
+    "node_modules",
+    "dist"
+  ],
+  "include": [
+    "src",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
+}

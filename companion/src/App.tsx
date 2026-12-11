@@ -1,12 +1,16 @@
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useState } from "react";
+import { App as DesktopApp } from "@/app/App";
+import { setWebShell } from "@/lib/capabilities";
+import { configureIpc } from "@/lib/ipc";
+import { resetAppStore } from "@/stores/app.store";
 import { AuthScreens } from "./features/AuthScreens";
 import { KeySetup } from "./features/KeySetup";
-import { RemindersList } from "./features/RemindersList";
 import { Unlock } from "./features/Unlock";
 import type { KeyRecord } from "./lib/crypto";
 import { fetchKeyRecord } from "./lib/keys";
-import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { isSupabaseConfigured, supabase, supabaseUrl } from "./lib/supabase";
+import { createWebIpc } from "./lib/web-ipc";
 
 type AppState =
   | { status: "loading" }
@@ -17,10 +21,68 @@ type AppState =
   | { status: "error"; message: string };
 
 /**
+ * Session déverrouillée : l'interface bureau partagée (`src/`) montée telle
+ * quelle, adossée à l'IPC web. La clé de données ne vit que dans la closure
+ * de cet IPC ; au démontage (verrouillage, déconnexion), l'IPC est retiré,
+ * la capacité web éteinte et le store bureau vidé — aucun rappel déchiffré
+ * ne survit au verrouillage.
+ */
+function UnlockedShell({
+  client,
+  userId,
+  dataKey,
+  onLock,
+  onSignOut,
+}: {
+  client: SupabaseClient;
+  userId: string;
+  dataKey: Uint8Array;
+  onLock: () => void;
+  onSignOut: () => void;
+}) {
+  // Configuré avant le premier rendu de l'UI bureau, dont le bootstrap
+  // appelle getIpc() dès le montage.
+  useState(() => {
+    configureIpc(
+      createWebIpc({
+        supabase: client,
+        userId,
+        dataKey,
+        ...(supabaseUrl ? { supabaseUrl } : {}),
+      }),
+    );
+    setWebShell(true);
+    return null;
+  });
+  useEffect(
+    () => () => {
+      configureIpc(null);
+      setWebShell(false);
+      resetAppStore();
+    },
+    [],
+  );
+  return (
+    <>
+      <DesktopApp />
+      <div className="shell-bar">
+        <button type="button" className="button button-ghost" onClick={onLock}>
+          Verrouiller
+        </button>
+        <button type="button" className="button button-ghost" onClick={onSignOut}>
+          Se déconnecter
+        </button>
+      </div>
+    </>
+  );
+}
+
+/**
  * Machine à états de la PWA :
  * session → (pas de clés ? configuration : verrouillé) → déverrouillé.
  * La clé de données déverrouillée ne vit qu'en mémoire de la page :
- * verrouiller ou se déconnecter la fait disparaître.
+ * verrouiller ou se déconnecter la fait disparaître, et l'interface bureau
+ * partagée prend alors le relais (voir UnlockedShell).
  */
 export function App() {
   const [state, setState] = useState<AppState>({ status: "loading" });
@@ -83,19 +145,26 @@ export function App() {
     );
   }
 
+  if (supabase && state.status === "unlocked") {
+    return (
+      <UnlockedShell
+        client={supabase}
+        userId={state.userId}
+        dataKey={state.dataKey}
+        onLock={handleLock}
+        onSignOut={() => void handleSignOut()}
+      />
+    );
+  }
+
   return (
     <div className="app">
       <header className="app-header">
         <h1 className="app-title">
           Dayali<span className="accent">Compagnon</span>
         </h1>
-        {(state.status === "unlocked" || state.status === "locked") && (
+        {state.status === "locked" && (
           <div className="header-actions">
-            {state.status === "unlocked" && (
-              <button type="button" className="button button-ghost" onClick={handleLock}>
-                Verrouiller
-              </button>
-            )}
             <button
               type="button"
               className="button button-ghost"
@@ -137,9 +206,7 @@ export function App() {
               setState({ status: "unlocked", userId: state.userId, dataKey })
             }
           />
-        ) : state.status === "unlocked" ? (
-          <RemindersList supabase={supabase} userId={state.userId} dataKey={state.dataKey} />
-        ) : (
+        ) : state.status === "error" ? (
           <section className="card">
             <div className="form-error" role="alert">
               {state.message}
@@ -152,7 +219,7 @@ export function App() {
               Recharger
             </button>
           </section>
-        )}
+        ) : null}
       </main>
     </div>
   );

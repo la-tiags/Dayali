@@ -1,7 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import "./styles/tokens.css";
+// Styles de l'UI bureau partagée (polices, tokens, base), puis ceux de la
+// coquille (écrans d'authentification et de déverrouillage).
+import "@/styles/fonts.css";
+import "@/styles/tokens.css";
+import "@/styles/global.css";
 import "./styles/app.css";
 
 // Service worker : production uniquement (le dev Vite sert ses propres

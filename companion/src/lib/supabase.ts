@@ -11,6 +11,9 @@ const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 export const isSupabaseConfigured = Boolean(url && publishableKey);
 
+/** URL du projet (affichage du statut de synchro dans l'UI partagée). */
+export const supabaseUrl: string | undefined = url;
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(url as string, publishableKey as string, {
       auth: {

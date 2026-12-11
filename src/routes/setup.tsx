@@ -1,6 +1,7 @@
 import { useCallback } from "react";
-import { useNavigate } from "react-router";
+import { Navigate, useNavigate } from "react-router";
 import { VaultSetupScreen } from "../features/vault/VaultSetupScreen";
+import { isWebShell } from "../lib/capabilities";
 import { pickDirectory } from "../lib/ipc/dialog";
 import { userMessage } from "../lib/ipc/errors";
 import { useAppStore } from "../stores/app.store";
@@ -34,6 +35,9 @@ export function SetupRoute() {
   );
 
   const activeError = bootError ?? error;
+
+  // Coquille web : pas de vault local à choisir, le compte fait office de vault.
+  if (isWebShell()) return <Navigate to="/" replace />;
 
   return (
     <VaultSetupScreen

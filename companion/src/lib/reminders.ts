@@ -1,10 +1,8 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { AAD, decryptText, encryptText, isEncrypted } from "./crypto";
-
 /**
- * Lecture et écriture des rappels synchronisés (phase 2, tranche 2).
+ * Conventions d'écriture web des rappels synchronisés
+ * (docs/DAYALI-COMPAGNON.md §12.7), partagées par l'IPC web
+ * (`web-ipc.ts`) qui a remplacé l'ancienne UI minimale du compagnon :
  *
- * Conventions d'écriture PWA (voir docs/DAYALI-COMPAGNON.md §12.7) :
  * - `vault_id` : un utilisateur web-only n'a pas de vault bureau. On dérive
  *   un identifiant de « vault web » déterministe, UUIDv5(espace de noms
  *   ci-dessous, user_id) : stable sur tous les appareils sans rien stocker,
@@ -16,10 +14,11 @@ import { AAD, decryptText, encryptText, isEncrypted } from "./crypto";
  *   constante stable partagée avec le bureau (DEFAULT_LIST_ID dans
  *   src-tauri/src/services/reminders.rs). Le bureau la crée paresseusement :
  *   le rappel web y atterrit sans repli ni avertissement.
- * - `sort_key` : NULL, comme les rappels créés au bureau (le tri effectif
- *   bureau retombe alors sur l'échéance, puis la date de création).
+ * - `sort_key` : NULL à la création web, comme les rappels créés au bureau
+ *   (le tri effectif bureau retombe alors sur l'échéance, puis la date de
+ *   création). Une ligne bureau éditée sur le web conserve son sort_key.
  * - Titre toujours chiffré à l'écriture (format e1.), borne métier de 200
- *   caractères en clair appliquée avant chiffrement (migration 0002 a
+ *   caractères en clair appliquée avant chiffrement (la migration 0002 a
  *   supprimé la contrainte SQL). Renommer une ligne héritée en clair la
  *   fait passer en chiffré.
  * - Suppression douce (`deleted_at`), jamais de DELETE physique, comme le
@@ -34,33 +33,6 @@ const WEB_VAULT_NAMESPACE = "99922975-4742-48f4-8945-fbdafbd86598";
 
 /** Borne métier du titre en clair (même borne que le vault bureau). */
 export const TITLE_MAX_LENGTH = 200;
-
-/** Ligne `reminders` telle que stockée (migration 0001 ; titre chiffré `e1.…`). */
-interface ReminderRow {
-  id: string;
-  user_id: string;
-  vault_id: string;
-  title: string;
-  done: boolean;
-  due_at: string | null;
-  list_id: string;
-  sort_key: string | null;
-  updated_at: string;
-  deleted_at: string | null;
-}
-
-export interface Reminder {
-  id: string;
-  /** Titre déchiffré, ou titre en clair hérité, ou null si illisible. */
-  title: string | null;
-  /** Vrai si le titre stocké n'était pas chiffré (écrit par le bureau avant le gel). */
-  plaintext: boolean;
-  done: boolean;
-  dueAt: Date | null;
-  updatedAt: Date;
-}
-
-const ROW_COLUMNS = "id,user_id,vault_id,title,done,due_at,list_id,sort_key,updated_at,deleted_at";
 
 function uuidToBytes(uuid: string): Uint8Array<ArrayBuffer> {
   const hex = uuid.replaceAll("-", "");
@@ -100,173 +72,4 @@ export function validateTitle(raw: string): string {
     throw new Error(`Titre trop long : ${TITLE_MAX_LENGTH} caractères maximum.`);
   }
   return title;
-}
-
-async function rowToReminder(
-  row: ReminderRow,
-  dataKey: Uint8Array,
-): Promise<Reminder & { sortKey: string | null }> {
-  let title: string | null;
-  let plaintext = false;
-  if (isEncrypted(row.title)) {
-    try {
-      title = await decryptText(dataKey, row.title, AAD.reminderTitle);
-    } catch {
-      title = null; // Clé différente ou donnée altérée : item illisible, pas un crash.
-    }
-  } else {
-    title = row.title;
-    plaintext = true;
-  }
-  return {
-    id: row.id,
-    title,
-    plaintext,
-    done: row.done,
-    dueAt: row.due_at ? new Date(row.due_at) : null,
-    updatedAt: new Date(row.updated_at),
-    sortKey: row.sort_key,
-  };
-}
-
-/**
- * Tri local (le serveur ne voit que du chiffré pour les titres) :
- * non terminés d'abord, puis échéance croissante (sans échéance en dernier),
- * puis sort_key, puis titre.
- */
-export function sortReminders<T extends Reminder & { sortKey?: string | null }>(
-  reminders: T[],
-): T[] {
-  return [...reminders].sort((a, b) => {
-    if (a.done !== b.done) return a.done ? 1 : -1;
-    if (a.dueAt && b.dueAt) {
-      const byDue = a.dueAt.getTime() - b.dueAt.getTime();
-      if (byDue !== 0) return byDue;
-    } else if (a.dueAt || b.dueAt) {
-      return a.dueAt ? -1 : 1;
-    }
-    const bySortKey = (a.sortKey ?? "").localeCompare(b.sortKey ?? "");
-    if (bySortKey !== 0) return bySortKey;
-    return (a.title ?? "").localeCompare(b.title ?? "", "fr");
-  });
-}
-
-/** Lit les rappels de l'utilisateur et déchiffre les titres côté client. */
-export async function fetchReminders(
-  supabase: SupabaseClient,
-  userId: string,
-  dataKey: Uint8Array,
-): Promise<Reminder[]> {
-  const { data, error } = await supabase
-    .from("reminders")
-    .select(ROW_COLUMNS)
-    .eq("user_id", userId)
-    .is("deleted_at", null);
-  if (error) throw new Error(`Lecture des rappels impossible : ${error.message}`);
-
-  const rows = (data ?? []) as ReminderRow[];
-  const reminders = await Promise.all(rows.map((row) => rowToReminder(row, dataKey)));
-  return sortReminders(reminders).map(({ sortKey: _sortKey, ...reminder }) => reminder);
-}
-
-/**
- * Crée un rappel : titre chiffré à l'écriture, échéance optionnelle.
- * La ligne insérée est relue pour récupérer l'`updated_at` serveur.
- */
-export async function createReminder(
-  supabase: SupabaseClient,
-  userId: string,
-  dataKey: Uint8Array,
-  input: { title: string; dueAt?: Date | null },
-): Promise<Reminder> {
-  const title = validateTitle(input.title);
-  const [storedTitle, vaultId] = await Promise.all([
-    encryptText(dataKey, title, AAD.reminderTitle),
-    webVaultId(userId),
-  ]);
-  const { data, error } = await supabase
-    .from("reminders")
-    .insert({
-      id: crypto.randomUUID(),
-      user_id: userId,
-      vault_id: vaultId,
-      title: storedTitle,
-      done: false,
-      due_at: input.dueAt ? input.dueAt.toISOString() : null,
-      list_id: DEFAULT_LIST_ID,
-      sort_key: null,
-    })
-    .select(ROW_COLUMNS)
-    .single();
-  if (error) throw new Error(`Création du rappel impossible : ${error.message}`);
-  const { sortKey: _sortKey, ...reminder } = await rowToReminder(data as ReminderRow, dataKey);
-  return reminder;
-}
-
-/**
- * Met à jour une ligne propre et vérifie qu'exactement une ligne a changé.
- * Sans ce contrôle, un UPDATE bloqué par RLS (ou une ligne supprimée entre
- * temps) renverrait 0 ligne en silence : l'écriture serait perdue sans que
- * l'utilisateur le sache.
- */
-async function updateOwnReminder(
-  supabase: SupabaseClient,
-  userId: string,
-  id: string,
-  patch: Record<string, unknown>,
-  action: string,
-): Promise<void> {
-  const { data, error } = await supabase
-    .from("reminders")
-    .update(patch)
-    .eq("id", id)
-    .eq("user_id", userId)
-    .is("deleted_at", null)
-    .select("id");
-  if (error) throw new Error(`${action} impossible : ${error.message}`);
-  if (!data || data.length === 0) {
-    throw new Error(`${action} impossible : rappel introuvable ou déjà supprimé.`);
-  }
-}
-
-/** Coche ou décoche un rappel. */
-export async function setReminderDone(
-  supabase: SupabaseClient,
-  userId: string,
-  id: string,
-  done: boolean,
-): Promise<void> {
-  await updateOwnReminder(supabase, userId, id, { done }, done ? "Marquer fait" : "Rouvrir");
-}
-
-/**
- * Renomme un rappel : le nouveau titre est chiffré. Une ligne héritée en
- * clair (badge « non chiffré ») devient chiffrée au passage.
- */
-export async function renameReminder(
-  supabase: SupabaseClient,
-  userId: string,
-  dataKey: Uint8Array,
-  id: string,
-  rawTitle: string,
-): Promise<string> {
-  const title = validateTitle(rawTitle);
-  const storedTitle = await encryptText(dataKey, title, AAD.reminderTitle);
-  await updateOwnReminder(supabase, userId, id, { title: storedTitle }, "Renommage");
-  return title;
-}
-
-/** Suppression douce : pose `deleted_at`, comme le moteur bureau. */
-export async function deleteReminder(
-  supabase: SupabaseClient,
-  userId: string,
-  id: string,
-): Promise<void> {
-  await updateOwnReminder(
-    supabase,
-    userId,
-    id,
-    { deleted_at: new Date().toISOString() },
-    "Suppression",
-  );
 }

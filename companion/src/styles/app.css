@@ -239,146 +239,25 @@ body {
   flex: none;
 }
 
-.reminder-list {
-  list-style: none;
-  margin: 16px 0 0;
-  padding: 0;
+/* Barre de coquille au-dessus de l'UI bureau partagée : verrouiller et se
+   déconnecter n'existent pas dans l'interface bureau. Flottante en bas à
+   droite, en attendant la tranche responsive qui l'intégrera proprement. */
+.shell-bar {
+  position: fixed;
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 1000;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.reminder-item {
-  background: var(--color-bg-elevated);
+  gap: 4px;
+  padding: 4px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
 }
 
-.reminder-title {
-  font-weight: 550;
-  overflow-wrap: anywhere;
-}
-
-.reminder-item.done .reminder-title {
-  color: var(--color-text-faint);
-  text-decoration: line-through;
-}
-
-.reminder-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--color-text-faint);
-}
-
-.badge {
-  border: 1px solid var(--color-warning-border);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.empty-state,
-.loading-state {
-  text-align: center;
-  color: var(--color-text-muted);
-  padding: 40px 16px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 20px;
-}
-
-.section-head h2 {
-  font-size: 18px;
-  margin: 0;
-}
-
-.create-form {
-  margin-top: 16px;
-}
-
-.create-form .field-hint {
-  margin: 10px 0 0;
-  text-align: center;
-}
-
-.action-error {
-  margin-top: 16px;
-}
-
-.button-danger {
-  background: var(--color-danger-bg);
-  border-color: var(--color-danger-border);
-  color: var(--color-danger);
-}
-
-.button-danger:hover:not(:disabled) {
-  border-color: var(--color-danger);
-}
-
-.reminder-row {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-
-.reminder-check {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  margin: -6px 0 -6px -10px;
-  cursor: pointer;
-  flex: none;
-}
-
-.reminder-check input {
-  width: 24px;
-  height: 24px;
-  accent-color: var(--color-accent);
-  cursor: pointer;
-}
-
-.reminder-main {
-  flex: 1;
-  min-width: 0;
-  padding-top: 2px;
-}
-
-.reminder-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.reminder-actions .button {
-  flex: 1;
-  min-height: 44px;
-}
-
-.reminder-actions .button-ghost {
-  border-color: var(--color-border);
-}
-
-.reminder-edit,
-.reminder-confirm {
-  margin-top: 12px;
-}
-
-.reminder-confirm p {
-  color: var(--color-text-muted);
+.shell-bar .button {
+  min-height: 36px;
+  padding: 6px 12px;
   font-size: 14px;
-  margin: 0 0 4px;
 }

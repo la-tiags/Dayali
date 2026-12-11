@@ -808,3 +808,82 @@ build OK (520,57 ko, gzip 156,21 ko). `pnpm lint` : 174 fichiers, propre.
 Bureau non touché (hors ce document) ; Rust inchangé. Reste : push sur
 `main` avec l'accord de Tiago, puis redéploiement Pages par le workflow
 manuel, puis test d'inscription + écriture avec un compte jetable.
+
+### 12.8 Interface web phases 0 + 1 — coquille + rappels réels (2026-12-11)
+
+Décision de Tiago (2026-12-11) : **la même interface que le bureau dans le
+navigateur**, pas une UI mobile appauvrie. L'ancienne liste minimale du
+compagnon est supprimée.
+
+**Architecture.** `companion/` reste la coquille web (authentification,
+`KeySetup`, `Unlock`, manifest, service worker) ; `src/` est l'UI unique
+partagée, importée via l'alias Vite/tsconfig `@` → `../src` (pas de
+package `packages/ui`). Au déverrouillage, la coquille appelle
+`configureIpc(createWebIpc({ supabase, userId, dataKey }))`, active la
+capacité web, puis monte l'`App` bureau. Verrouiller ou se déconnecter
+démonte l'UI, retire l'IPC, éteint la capacité et vide le store bureau :
+aucun rappel déchiffré ne survit au verrouillage. **La clé de données ne
+vit que dans la closure de l'IPC web** (`companion/src/lib/web-ipc.ts`).
+Les modules `@tauri-apps/*` importés par l'UI partagée sont aliasés vers
+un stub navigateur (`companion/src/stubs/tauri.ts`) : tous leurs appels
+sont gardés par `isTauriRuntime()`, aucun paquet Tauri n'est embarqué.
+Dépendances companion ajoutées aux versions bureau exactes :
+`react-router` 8.5.0, `zustand` 5.0.16, `zod` 4.6.7.
+
+**Capacité web.** Un drapeau unique (`src/lib/capabilities.ts`,
+`setWebShell`/`isWebShell`, défaut `false` = comportement bureau
+strictement inchangé), consulté aux seuls endroits nécessaires : écran de
+choix de vault contourné, sections Réglages incompatibles masquées
+(vault, calendriers en ligne/flux ICS, synchronisation, notifications,
+mises à jour), planificateur de notifications et vérification de mise à
+jour désactivés, bouton « Nouvel événement » masqué.
+
+**IPC web (39 commandes).** Rappels réels adossés à Supabase : lecture
+avec déchiffrement des titres (clair hérité lu tel quel, illisible =
+placeholder « Titre illisible » dont le chiffré d'origine est préservé si
+l'utilisateur modifie un autre champ), écriture toujours chiffrée `e1.`
+et conventions §12.7 à la création ; l'édition d'une ligne bureau
+préserve `vault_id`, `list_id` et `sort_key`. Suppression douce,
+reports de fin de journée appliqués (abandon = `deleted_at`,
+restauration possible dans la session). Préconditions : le hash de
+révision est dérivé de l'`updated_at` distant et chaque UPDATE est
+conditionné à cette valeur exacte côté serveur ; 0 ligne touchée
+(conflit, RLS) = erreur visible, jamais de perte silencieuse.
+`createdAt` n'existe pas côté distant : première version vue dans la
+session, sinon `updated_at` (comme le moteur bureau) ; l'objet renvoyé
+par une écriture est identique à l'objet relu, comme l'exige le store.
+Shims locaux en `localStorage` par utilisateur : config (défauts bureau
++ préférences par appareil, non synchronisées), état du jour et
+journal de reports local (l'historique synchronisé arrive avec les
+listes/notes), photo d'accueil sans Unsplash (repli embarqué), statut de
+synchro = session présente, `syncNow` = relecture.
+
+**Honnêteté UI.** Champs non synchronisés (§5.5 : notes, priorité,
+liste) masqués dans l'éditeur web uniquement, avec mention explicite —
+c'est le risque de perte silencieuse n°1, traité en premier ; le bureau
+est inchangé. Définitions de listes : shim de la seule liste par défaut
+« À faire », création/renommage/suppression refusés explicitement
+(`E_UNSUPPORTED`, boutons masqués) plutôt que simulés ; les rappels
+d'autres listes bureau restent visibles et leur `list_id` est préservé.
+Agenda : état vide honnête (« pas encore synchronisé »), aucune donnée
+simulée, écritures refusées explicitement. Bouton KeySetup renommé
+« Activer le chiffrement » (la clé est automatique, l'utilisateur choisit
+sa phrase de passe). Service worker : cache `…-v2`, coquille précachée
+(index, manifest, icônes, `appearance-boot.js`) et assets hashés en
+stale-while-revalidate après la première visite ; jamais de données
+utilisateur en cache, Supabase jamais intercepté. Sourcemaps de
+production coupées ; base `/Dayali/` et routeur hash inchangés.
+
+**Vérification (2026-12-11, local, rien poussé ni écrit dans
+Supabase).** Companion : 42 tests verts (dont 22 nouveaux sur l'IPC web
+avec faux client Supabase : mapping, chiffrement à l'écriture,
+préconditions/conflits, titre illisible préservé, reports, shims),
+typecheck propre (UI bureau incluse), build Pages OK — JS 895,74 ko /
+gzip 265,21 ko, CSS 114,41 ko / gzip 18,81 ko (le mock IPC bureau est
+embarqué via `src/lib/ipc/index.ts` ; découpage en chunks à envisager).
+Bureau : 377 tests verts, typecheck et build propres (JS 592,18 ko /
+gzip 176,44 ko). Lint biome propre, 176 fichiers. Rust inchangé. Gel E2E
+inchangé : le web n'écrit que du chiffré. Reste : push sur `main` avec
+l'accord de Tiago, redéploiement Pages par le workflow manuel, test réel
+avec son compte (vérifier notamment l'UPDATE conditionné à `updated_at`
+contre PostgREST réel, que le faux client ne prouve pas).
