@@ -45,9 +45,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{DayaliError, ErrorCode};
 use crate::models::common::{is_uuid, parse_iso, to_iso};
+use crate::models::config::{Config, HomeImageMode, QuotesMode, QuotesProvider, Theme};
 use crate::models::reminders::{Reminder, ReminderStatus};
 use crate::models::sync::SyncBinding;
-use crate::services::{day as svc_day, reminders as svc_reminders};
+use crate::services::{config as svc_config, day as svc_day, reminders as svc_reminders};
 use crate::vault::fs as vault_fs;
 
 /// Fichier de liaison, relatif à la racine du vault.
@@ -315,6 +316,17 @@ impl UserKeysRow {
             updated_at: String::new(),
         }
     }
+}
+
+/// Ligne `user_preferences` (migration 0004, §12.13) : une par compte,
+/// `user_id` clé primaire. Le serveur ne voit que `encrypted_payload`
+/// (format `e1.`, AAD [`aad::PREFERENCES`]) ; `updated_at` est posé par le
+/// serveur (trigger) et arbitre le dernier écrivain gagne — il n'est
+/// jamais envoyé par le client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemotePreferencesRow {
+    pub encrypted_payload: String,
+    pub updated_at: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -651,6 +663,20 @@ pub trait RemoteStore {
         &self,
         session_id: &str,
     ) -> impl std::future::Future<Output = Result<(), DayaliError>> + Send;
+    /// Ligne de préférences synchronisées de ce compte, `None` si aucun
+    /// appareil n'a encore déposé les siennes (amorçage à faire).
+    fn fetch_preferences(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Option<RemotePreferencesRow>, DayaliError>> + Send;
+    /// Upsert de la ligne de préférences (`on conflict (user_id)`),
+    /// vérifié à exactement 1 ligne rendue ; rend le `updated_at`
+    /// **serveur** de la ligne écrite (arbitre du dernier écrivain gagne).
+    /// `encrypted_payload` est déjà chiffré (`e1.`) : jamais de clair.
+    fn upsert_preferences(
+        &self,
+        user_id: &str,
+        encrypted_payload: &str,
+    ) -> impl std::future::Future<Output = Result<String, DayaliError>> + Send;
 }
 
 /// Résultat du pull : compteurs + lignes récupérées (pour que le push
@@ -704,6 +730,537 @@ pub async fn sync_once<R: RemoteStore>(
         warnings,
         synced_at: to_iso(at),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Préférences synchronisées (§12.13)
+// ---------------------------------------------------------------------------
+
+/// Payload de préférences synchronisées, JSON `v: 1` chiffré sous
+/// [`aad::PREFERENCES`] dans `user_preferences`. L'ordre des champs est
+/// figé par le contrat inter-langages
+/// (`companion/test-vectors/preferences-v1.json`) : la sérialisation doit
+/// reproduire le vecteur à l'octet près, `homeImageDim: 0.35` compris.
+/// Sous-ensemble scalaire de `config.json` uniquement — dashboard, vues,
+/// versioning, limites, section sync, citations épinglées et état machine
+/// restent hors synchronisation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferencesPayload {
+    pub v: u32,
+    pub day_start_hour: u32,
+    pub open_dashboard_on_launch: bool,
+    pub locale: String,
+    pub week_starts_on: u32,
+    pub appearance: PreferencesAppearance,
+    pub notifications: PreferencesNotifications,
+    pub end_of_day: PreferencesEndOfDay,
+    pub quotes: PreferencesQuotes,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferencesAppearance {
+    pub theme: Theme,
+    pub accent_color: String,
+    pub home_image_mode: HomeImageMode,
+    pub home_image_query: Option<String>,
+    pub home_image_dim: f64,
+    pub greeting_variants: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferencesNotifications {
+    pub late_night_enabled: bool,
+    pub late_night_after_hour: u32,
+    pub due_reminders_enabled: bool,
+    pub day_start_enabled: bool,
+    pub day_start_hour: u32,
+    pub events_enabled: bool,
+    pub events_minutes_before: u32,
+    pub reminders_enabled: bool,
+    pub reminders_digest_hour: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferencesEndOfDay {
+    pub enabled: bool,
+    pub propose_carry_over: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferencesQuotes {
+    pub mode: QuotesMode,
+    pub provider: QuotesProvider,
+    pub refresh_hour: u32,
+    pub include_custom: bool,
+}
+
+/// Extrait le sous-ensemble synchronisable d'une configuration locale.
+/// Les sections notifications optionnelles du modèle web (`dayStart`,
+/// `events`, `reminders`) portent déjà leurs défauts dans le modèle Rust
+/// (`false`/8, `false`/10, `false`/18 à la désérialisation) : l'extraction
+/// les rend telles quelles, comme le web.
+pub fn extract_preferences(config: &Config) -> PreferencesPayload {
+    PreferencesPayload {
+        v: 1,
+        day_start_hour: config.day_start_hour,
+        open_dashboard_on_launch: config.open_dashboard_on_launch,
+        locale: config.locale.clone(),
+        week_starts_on: config.week_starts_on,
+        appearance: PreferencesAppearance {
+            theme: config.appearance.theme,
+            accent_color: config.appearance.accent_color.clone(),
+            home_image_mode: config.appearance.home_image.mode,
+            home_image_query: config.appearance.home_image.unsplash_query.clone(),
+            home_image_dim: config.appearance.home_image.dim,
+            greeting_variants: config.appearance.greeting.variants,
+        },
+        notifications: PreferencesNotifications {
+            late_night_enabled: config.notifications.late_night.enabled,
+            late_night_after_hour: config.notifications.late_night.after_hour,
+            due_reminders_enabled: config.notifications.due_reminders.enabled,
+            day_start_enabled: config.notifications.day_start.enabled,
+            day_start_hour: config.notifications.day_start.hour,
+            events_enabled: config.notifications.events.enabled,
+            events_minutes_before: config.notifications.events.minutes_before,
+            reminders_enabled: config.notifications.reminders.enabled,
+            reminders_digest_hour: config.notifications.reminders.digest_hour,
+        },
+        end_of_day: PreferencesEndOfDay {
+            enabled: config.end_of_day.enabled,
+            propose_carry_over: config.end_of_day.propose_carry_over,
+        },
+        quotes: PreferencesQuotes {
+            mode: config.quotes.mode,
+            provider: config.quotes.api.provider,
+            refresh_hour: config.quotes.refresh_hour,
+            include_custom: config.quotes.include_custom,
+        },
+    }
+}
+
+/// Sérialise le payload dans l'ordre figé du contrat (JSON compact).
+fn preferences_plaintext(config: &Config) -> Result<String, DayaliError> {
+    serde_json::to_string(&extract_preferences(config)).map_err(|error| {
+        DayaliError::internal(format!(
+            "sérialisation des préférences impossible : {error}"
+        ))
+    })
+}
+
+/// Résultat d'un échange de préférences : ce qui a bougé, et un
+/// avertissement éventuel (payload distant ignoré) à remonter sans faire
+/// échouer l'échange.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PreferencesOutcome {
+    pub pushed: bool,
+    pub pulled: bool,
+    pub warning: Option<String>,
+}
+
+/// Échange des préférences synchronisées, dernier écrivain gagne arbitré
+/// par le `updated_at` **serveur** de la ligne `user_preferences` :
+///
+/// - pas de ligne distante → **amorçage** : push du sous-ensemble local ;
+/// - file locale (`preferences_dirty_at`) plus récente que la ligne
+///   serveur → push ;
+/// - ligne serveur plus récente que le dernier échange
+///   (`preferences_synced_at`) et que la file locale → pull : déchiffrer,
+///   valider champ par champ, appliquer à `config.json` via
+///   `services::config::patch` (révision/hash respectés, jamais de
+///   contournement) ;
+/// - sinon rien.
+///
+/// Un payload distant illisible, d'une version inconnue ou au JSON
+/// invalide est **ignoré** (avertissement, préférences locales intactes,
+/// curseur avancé pour ne pas le relire en boucle ; le prochain changement
+/// local le remplacera). La clé déverrouillée est exigée comme pour
+/// [`sync_once`] : jamais de clair, ni sur le réseau ni en file. La
+/// liaison mutée est persistée par l'appelant avec sa précondition ; en
+/// cas d'erreur réseau, la file dirty est conservée telle quelle.
+pub async fn sync_preferences<R: RemoteStore>(
+    root: &Path,
+    binding: &mut SyncBinding,
+    remote: &R,
+    key: &DataKey,
+    at: DateTime<Utc>,
+) -> Result<PreferencesOutcome, DayaliError> {
+    let Some(user_id) = binding.user_id.clone() else {
+        return Err(not_linked());
+    };
+    let dirty_at = binding
+        .preferences_dirty_at
+        .as_deref()
+        .and_then(|value| parse_instant_lenient(value).ok());
+    let synced_at = binding
+        .preferences_synced_at
+        .as_deref()
+        .and_then(|value| parse_instant_lenient(value).ok());
+
+    let Some(row) = remote.fetch_preferences().await? else {
+        // Amorçage : premier appareil déverrouillé, il dépose ses
+        // préférences locales.
+        return push_preferences(root, binding, remote, key, &user_id, dirty_at, at).await;
+    };
+    let server_at = match parse_instant_lenient(&row.updated_at) {
+        Ok(instant) => instant,
+        Err(_) => {
+            return Ok(PreferencesOutcome {
+                pushed: false,
+                pulled: false,
+                warning: Some(
+                    "Préférences distantes ignorées : horodatage serveur illisible.".to_string(),
+                ),
+            });
+        }
+    };
+
+    if dirty_at.is_some_and(|dirty| dirty > server_at) {
+        return push_preferences(root, binding, remote, key, &user_id, dirty_at, at).await;
+    }
+    let server_is_newer = synced_at.is_none_or(|synced| server_at > synced)
+        && dirty_at.is_none_or(|dirty| server_at > dirty);
+    if !server_is_newer {
+        return Ok(PreferencesOutcome::default());
+    }
+
+    // Pull : le serveur a gagné. Déchiffrer et valider avant de toucher à
+    // quoi que ce soit ; un payload refusé ne change rien localement.
+    let warning = match dayali_crypto::decrypt_text(key, &row.encrypted_payload, aad::PREFERENCES)
+    {
+        Ok(plaintext) => {
+            let snapshot = svc_config::snapshot(root)?;
+            match preferences_patch(&plaintext, &snapshot.config) {
+            Some(patch) => {
+                if !patch.as_object().is_some_and(|object| object.is_empty()) {
+                    // Révision/hash du fichier lu : si `config.json` a
+                    // changé entre-temps, le patch refuse (précondition)
+                    // et l'erreur remonte — jamais d'écrasement silencieux,
+                    // le curseur n'avance pas et le prochain échange
+                    // réessaiera.
+                    svc_config::patch(root, &patch, &snapshot.revision)?;
+                }
+                None
+            }
+            None => Some(
+                "Préférences distantes ignorées : format ou version non pris en charge, vos réglages locaux sont conservés."
+                    .to_string(),
+            ),
+            }
+        }
+        Err(_) => Some(
+            "Préférences distantes illisibles (clé différente ou ligne altérée) : vos réglages locaux sont conservés."
+                .to_string(),
+        ),
+    };
+    binding.preferences_synced_at = Some(row.updated_at.clone());
+    // La ligne serveur est plus récente que la file locale : le changement
+    // en attente a perdu, la file est soldée.
+    binding.preferences_dirty_at = None;
+    Ok(PreferencesOutcome {
+        pushed: false,
+        pulled: warning.is_none(),
+        warning,
+    })
+}
+
+/// Push du sous-ensemble courant, chiffré. `synced_at` devient le
+/// `updated_at` rendu par le serveur ; la file dirty n'est effacée que si
+/// elle ne couvre pas un changement postérieur au début du push.
+async fn push_preferences<R: RemoteStore>(
+    root: &Path,
+    binding: &mut SyncBinding,
+    remote: &R,
+    key: &DataKey,
+    user_id: &str,
+    dirty_at: Option<DateTime<Utc>>,
+    at: DateTime<Utc>,
+) -> Result<PreferencesOutcome, DayaliError> {
+    let snapshot = svc_config::snapshot(root)?;
+    let plaintext = preferences_plaintext(&snapshot.config)?;
+    let encrypted =
+        dayali_crypto::encrypt_text(key, &plaintext, aad::PREFERENCES).map_err(crypto_error)?;
+    let server_updated_at = remote.upsert_preferences(user_id, &encrypted).await?;
+    binding.preferences_synced_at = Some(server_updated_at);
+    if dirty_at.is_none_or(|dirty| dirty <= at) {
+        binding.preferences_dirty_at = None;
+    }
+    Ok(PreferencesOutcome {
+        pushed: true,
+        pulled: false,
+        warning: None,
+    })
+}
+
+/// Payload déchiffré → patch `config.json` ne contenant que les champs
+/// **valides**. `None` si le JSON est illisible, n'est pas un objet ou si
+/// `v != 1` : le payload entier est alors ignoré. Sinon, chaque champ est
+/// validé indépendamment (type, bornes de la configuration) : un champ
+/// invalide ou inconnu est ignoré, les autres s'appliquent — jamais de
+/// crash ni d'écrasement silencieux. Les sections optionnelles
+/// (notifications `dayStart`/`events`/`reminders`) sont créées par le
+/// patch si elles manquent localement.
+fn preferences_patch(plaintext: &str, current: &Config) -> Option<serde_json::Value> {
+    let value = serde_json::from_str::<serde_json::Value>(plaintext).ok()?;
+    let object = value.as_object()?;
+    if object.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
+        return None;
+    }
+    // La configuration courante ne sert qu'à l'invariant croisé des
+    // citations (mode bundled/custom ⇒ provider `none`) : sans elle, un
+    // payload individuellement valide pourrait rendre le patch invalide
+    // en bloc.
+
+    let mut patch = serde_json::Map::new();
+    if let Some(hour) = valid_hour(object, "dayStartHour") {
+        patch.insert("dayStartHour".to_string(), hour.into());
+    }
+    if let Some(enabled) = valid_bool(object, "openDashboardOnLaunch") {
+        patch.insert("openDashboardOnLaunch".to_string(), enabled.into());
+    }
+    if let Some(locale) = object
+        .get("locale")
+        .and_then(serde_json::Value::as_str)
+        .filter(|locale| is_valid_locale(locale))
+    {
+        patch.insert("locale".to_string(), locale.into());
+    }
+    if let Some(week_starts_on) = valid_u32(object, "weekStartsOn", &[0, 1, 6]) {
+        patch.insert("weekStartsOn".to_string(), week_starts_on.into());
+    }
+
+    if let Some(appearance) = object
+        .get("appearance")
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut section = serde_json::Map::new();
+        if let Some(theme) = valid_enum(appearance, "theme", &["auto", "light", "dark", "amoled"]) {
+            section.insert("theme".to_string(), theme.into());
+        }
+        if let Some(color) = appearance
+            .get("accentColor")
+            .and_then(serde_json::Value::as_str)
+            .filter(|color| is_valid_accent_color(color))
+        {
+            section.insert("accentColor".to_string(), color.into());
+        }
+        let mut home_image = serde_json::Map::new();
+        if let Some(mode) = valid_enum(
+            appearance,
+            "homeImageMode",
+            &["bundled", "folder", "unsplash"],
+        ) {
+            home_image.insert("mode".to_string(), mode.into());
+        }
+        // `null` explicite = effacer la requête ; absent = ne pas toucher ;
+        // autre type ou trop long = ignoré.
+        match appearance.get("homeImageQuery") {
+            Some(serde_json::Value::Null) => {
+                home_image.insert("unsplashQuery".to_string(), serde_json::Value::Null);
+            }
+            Some(serde_json::Value::String(query)) if query.chars().count() <= 120 => {
+                home_image.insert("unsplashQuery".to_string(), query.clone().into());
+            }
+            _ => {}
+        }
+        if let Some(dim) = appearance
+            .get("homeImageDim")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|dim| dim.is_finite() && (0.0..=0.85).contains(dim))
+        {
+            home_image.insert("dim".to_string(), dim.into());
+        }
+        if !home_image.is_empty() {
+            section.insert("homeImage".to_string(), home_image.into());
+        }
+        if let Some(variants) = valid_bool(appearance, "greetingVariants") {
+            section.insert(
+                "greeting".to_string(),
+                serde_json::json!({ "variants": variants }),
+            );
+        }
+        if !section.is_empty() {
+            patch.insert("appearance".to_string(), section.into());
+        }
+    }
+
+    if let Some(notifications) = object
+        .get("notifications")
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut section = serde_json::Map::new();
+        let mut late_night = serde_json::Map::new();
+        if let Some(enabled) = valid_bool(notifications, "lateNightEnabled") {
+            late_night.insert("enabled".to_string(), enabled.into());
+        }
+        if let Some(hour) = valid_hour(notifications, "lateNightAfterHour") {
+            late_night.insert("afterHour".to_string(), hour.into());
+        }
+        if !late_night.is_empty() {
+            section.insert("lateNight".to_string(), late_night.into());
+        }
+        if let Some(enabled) = valid_bool(notifications, "dueRemindersEnabled") {
+            section.insert(
+                "dueReminders".to_string(),
+                serde_json::json!({ "enabled": enabled }),
+            );
+        }
+        let mut day_start = serde_json::Map::new();
+        if let Some(enabled) = valid_bool(notifications, "dayStartEnabled") {
+            day_start.insert("enabled".to_string(), enabled.into());
+        }
+        if let Some(hour) = valid_hour(notifications, "dayStartHour") {
+            day_start.insert("hour".to_string(), hour.into());
+        }
+        if !day_start.is_empty() {
+            section.insert("dayStart".to_string(), day_start.into());
+        }
+        let mut events = serde_json::Map::new();
+        if let Some(enabled) = valid_bool(notifications, "eventsEnabled") {
+            events.insert("enabled".to_string(), enabled.into());
+        }
+        if let Some(minutes) = valid_u32_range(notifications, "eventsMinutesBefore", 180) {
+            events.insert("minutesBefore".to_string(), minutes.into());
+        }
+        if !events.is_empty() {
+            section.insert("events".to_string(), events.into());
+        }
+        let mut reminders = serde_json::Map::new();
+        if let Some(enabled) = valid_bool(notifications, "remindersEnabled") {
+            reminders.insert("enabled".to_string(), enabled.into());
+        }
+        if let Some(hour) = valid_hour(notifications, "remindersDigestHour") {
+            reminders.insert("digestHour".to_string(), hour.into());
+        }
+        if !reminders.is_empty() {
+            section.insert("reminders".to_string(), reminders.into());
+        }
+        if !section.is_empty() {
+            patch.insert("notifications".to_string(), section.into());
+        }
+    }
+
+    if let Some(end_of_day) = object
+        .get("endOfDay")
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut section = serde_json::Map::new();
+        if let Some(enabled) = valid_bool(end_of_day, "enabled") {
+            section.insert("enabled".to_string(), enabled.into());
+        }
+        if let Some(carry_over) = valid_bool(end_of_day, "proposeCarryOver") {
+            section.insert("proposeCarryOver".to_string(), carry_over.into());
+        }
+        if !section.is_empty() {
+            patch.insert("endOfDay".to_string(), section.into());
+        }
+    }
+
+    if let Some(quotes) = object.get("quotes").and_then(serde_json::Value::as_object) {
+        let mut section = serde_json::Map::new();
+        let mode = valid_enum(
+            quotes,
+            "mode",
+            &["api-preferred", "bundled-only", "custom-only"],
+        );
+        let provider = valid_enum(quotes, "provider", &["none", "wikiquote"]);
+        if let Some(mode) = mode {
+            section.insert("mode".to_string(), mode.into());
+        }
+        // Invariant de la configuration : hors `api-preferred`, le provider
+        // doit valoir `none`. Un provider incompatible avec le mode
+        // résultant est ignoré (et forcé à `none` si le payload change le
+        // mode) plutôt que de faire échouer tout le patch.
+        let current_mode = match current.quotes.mode {
+            QuotesMode::ApiPreferred => "api-preferred",
+            QuotesMode::BundledOnly => "bundled-only",
+            QuotesMode::CustomOnly => "custom-only",
+        };
+        let effective_mode = mode.unwrap_or(current_mode);
+        if effective_mode == "api-preferred" {
+            if let Some(provider) = provider {
+                section.insert(
+                    "api".to_string(),
+                    serde_json::json!({ "provider": provider }),
+                );
+            }
+        } else if mode.is_some() || provider == Some("none") {
+            section.insert("api".to_string(), serde_json::json!({ "provider": "none" }));
+        }
+        if let Some(hour) = valid_hour(quotes, "refreshHour") {
+            section.insert("refreshHour".to_string(), hour.into());
+        }
+        if let Some(include_custom) = valid_bool(quotes, "includeCustom") {
+            section.insert("includeCustom".to_string(), include_custom.into());
+        }
+        if !section.is_empty() {
+            patch.insert("quotes".to_string(), section.into());
+        }
+    }
+
+    Some(serde_json::Value::Object(patch))
+}
+
+fn valid_bool(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<bool> {
+    object.get(key).and_then(serde_json::Value::as_bool)
+}
+
+fn valid_u32(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    allowed: &[u64],
+) -> Option<u64> {
+    object
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| allowed.contains(value))
+}
+
+fn valid_u32_range(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    max: u64,
+) -> Option<u64> {
+    object
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value <= max)
+}
+
+fn valid_hour(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<u64> {
+    valid_u32_range(object, key, 23)
+}
+
+fn valid_enum<'a>(
+    object: &'a serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    allowed: &[&str],
+) -> Option<&'a str> {
+    object
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| allowed.contains(value))
+}
+
+/// Même règle que la validation de `config.json` (`fr-FR`, `en-US`, `fr`).
+fn is_valid_locale(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() == 2 {
+        return bytes.iter().all(|byte| byte.is_ascii_lowercase());
+    }
+    bytes.len() == 5
+        && bytes[0..2].iter().all(|byte| byte.is_ascii_lowercase())
+        && bytes[2] == b'-'
+        && bytes[3..5].iter().all(|byte| byte.is_ascii_uppercase())
+}
+
+fn is_valid_accent_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
 }
 
 // ---------------------------------------------------------------------------
@@ -2645,6 +3202,76 @@ impl RemoteStore for SupabaseRemote {
         )
         .await
     }
+
+    async fn fetch_preferences(&self) -> Result<Option<RemotePreferencesRow>, DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .get(format!(
+                "{}/rest/v1/user_preferences?select=encrypted_payload,updated_at&user_id=eq.{}",
+                self.base_url, self.user_id
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture des préférences distantes"))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "lecture des préférences distantes",
+            ));
+        }
+        let rows: Vec<RemotePreferencesRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, "lecture des préférences distantes"))?;
+        Ok(rows.into_iter().next())
+    }
+
+    async fn upsert_preferences(
+        &self,
+        user_id: &str,
+        encrypted_payload: &str,
+    ) -> Result<String, DayaliError> {
+        let (anon_key, access_token) = self.rest_headers();
+        let response = self
+            .client
+            .post(format!(
+                "{}/rest/v1/user_preferences?on_conflict=user_id",
+                self.base_url
+            ))
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header(
+                "Prefer",
+                "resolution=merge-duplicates,return=representation",
+            )
+            .json(&serde_json::json!({
+                "user_id": user_id,
+                "encrypted_payload": encrypted_payload,
+            }))
+            .send()
+            .await
+            .map_err(|error| map_reqwest_error(error, "envoi des préférences distantes"))?;
+        if !response.status().is_success() {
+            return Err(map_http_status(
+                response.status(),
+                "envoi des préférences distantes",
+            ));
+        }
+        let rows: Vec<RemotePreferencesRow> = response
+            .json()
+            .await
+            .map_err(|error| map_reqwest_error(error, "envoi des préférences distantes"))?;
+        if rows.len() != 1 {
+            return Err(DayaliError::new(
+                ErrorCode::NotFound,
+                "envoi des préférences distantes impossible : ligne introuvable ou ambiguë",
+            ));
+        }
+        Ok(rows.into_iter().next().unwrap().updated_at)
+    }
 }
 
 #[cfg(test)]
@@ -2683,6 +3310,10 @@ mod tests {
         key_record: Mutex<Option<KeyRecord>>,
         pairing_sessions: Mutex<BTreeMap<String, PairingSessionRow>>,
         clear_passphrase_fails: Mutex<bool>,
+        preferences: Mutex<Option<RemotePreferencesRow>>,
+        /// Horloge « serveur » rendue par l'upsert des préférences.
+        preferences_server_at: Mutex<String>,
+        preferences_fails: Mutex<bool>,
     }
 
     impl MockRemote {
@@ -2692,6 +3323,9 @@ mod tests {
                 key_record: Mutex::new(None),
                 pairing_sessions: Mutex::new(BTreeMap::new()),
                 clear_passphrase_fails: Mutex::new(false),
+                preferences: Mutex::new(None),
+                preferences_server_at: Mutex::new(T2.to_string()),
+                preferences_fails: Mutex::new(false),
             }
         }
 
@@ -2705,6 +3339,14 @@ mod tests {
 
         fn len(&self) -> usize {
             self.rows.lock().unwrap().len()
+        }
+
+        fn put_preferences(&self, row: RemotePreferencesRow) {
+            *self.preferences.lock().unwrap() = Some(row);
+        }
+
+        fn get_preferences(&self) -> Option<RemotePreferencesRow> {
+            self.preferences.lock().unwrap().clone()
         }
     }
 
@@ -2871,6 +3513,35 @@ mod tests {
                 )),
             }
         }
+
+        async fn fetch_preferences(&self) -> Result<Option<RemotePreferencesRow>, DayaliError> {
+            if *self.preferences_fails.lock().unwrap() {
+                return Err(DayaliError::new(
+                    ErrorCode::Network,
+                    "réseau simulé en échec",
+                ));
+            }
+            Ok(self.preferences.lock().unwrap().clone())
+        }
+
+        async fn upsert_preferences(
+            &self,
+            _user_id: &str,
+            encrypted_payload: &str,
+        ) -> Result<String, DayaliError> {
+            if *self.preferences_fails.lock().unwrap() {
+                return Err(DayaliError::new(
+                    ErrorCode::Network,
+                    "réseau simulé en échec",
+                ));
+            }
+            let updated_at = self.preferences_server_at.lock().unwrap().clone();
+            *self.preferences.lock().unwrap() = Some(RemotePreferencesRow {
+                encrypted_payload: encrypted_payload.to_string(),
+                updated_at: updated_at.clone(),
+            });
+            Ok(updated_at)
+        }
     }
 
     /// Clé de test fixe : les titres poussés sont chiffrés avec elle, les
@@ -2953,6 +3624,8 @@ mod tests {
                 last_push_at: None,
                 last_pull_at: None,
                 known_remote_ids: Vec::new(),
+                preferences_synced_at: None,
+                preferences_dirty_at: None,
                 updated_at: T0.to_string(),
             }
         }
@@ -4127,5 +4800,291 @@ mod tests {
             key_record_fingerprint(&record.clone())
         );
         assert_eq!(key_record_fingerprint(&record).len(), 64);
+    }
+
+    // -- Préférences synchronisées -----------------------------------------
+
+    fn encrypted_preferences(plaintext: &str, key: &DataKey) -> String {
+        dayali_crypto::encrypt_text(key, plaintext, aad::PREFERENCES).unwrap()
+    }
+
+    #[test]
+    fn preferences_extraction_matches_the_frozen_vector_payload() {
+        let mut config = Config {
+            day_start_hour: 5,
+            open_dashboard_on_launch: true,
+            ..Config::default()
+        };
+        config.appearance.theme = Theme::Dark;
+        config.appearance.accent_color = "#75bde8".to_string();
+        config.appearance.home_image.mode = HomeImageMode::Bundled;
+        config.notifications.due_reminders.enabled = true;
+        config.notifications.events.enabled = true;
+        config.end_of_day.propose_carry_over = false;
+        assert_eq!(
+            preferences_plaintext(&config).unwrap(),
+            "{\"v\":1,\"dayStartHour\":5,\"openDashboardOnLaunch\":true,\"locale\":\"fr-FR\",\"weekStartsOn\":1,\"appearance\":{\"theme\":\"dark\",\"accentColor\":\"#75bde8\",\"homeImageMode\":\"bundled\",\"homeImageQuery\":null,\"homeImageDim\":0.35,\"greetingVariants\":true},\"notifications\":{\"lateNightEnabled\":true,\"lateNightAfterHour\":23,\"dueRemindersEnabled\":true,\"dayStartEnabled\":false,\"dayStartHour\":8,\"eventsEnabled\":true,\"eventsMinutesBefore\":10,\"remindersEnabled\":false,\"remindersDigestHour\":18},\"endOfDay\":{\"enabled\":true,\"proposeCarryOver\":false},\"quotes\":{\"mode\":\"bundled-only\",\"provider\":\"none\",\"refreshHour\":4,\"includeCustom\":true}}"
+        );
+    }
+
+    #[tokio::test]
+    async fn preferences_bootstrap_pushes_local_subset_encrypted() {
+        let harness = Harness::new();
+        let mut binding = harness.binding();
+        let outcome = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T1),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.pushed);
+        assert!(!outcome.pulled);
+        let row = harness.remote.get_preferences().unwrap();
+        assert!(row.encrypted_payload.starts_with("e1."));
+        assert!(!row.encrypted_payload.contains("dayStartHour"));
+        let plaintext =
+            dayali_crypto::decrypt_text(&test_key(), &row.encrypted_payload, aad::PREFERENCES)
+                .unwrap();
+        let config = svc_config::snapshot(&harness.root).unwrap().config;
+        assert_eq!(plaintext, preferences_plaintext(&config).unwrap());
+        // Curseur = updated_at serveur rendu par l'upsert, file soldée.
+        assert_eq!(binding.preferences_synced_at.as_deref(), Some(T2));
+        assert_eq!(binding.preferences_dirty_at, None);
+    }
+
+    #[tokio::test]
+    async fn preferences_pull_applies_newer_remote_and_clears_dirty() {
+        let harness = Harness::new();
+        let payload = serde_json::json!({
+            "v": 1,
+            "dayStartHour": 6,
+            "appearance": { "theme": "dark", "accentColor": "#75bde8" },
+            "notifications": {
+                "dayStartEnabled": true, "dayStartHour": 7,
+                "eventsEnabled": true, "eventsMinutesBefore": 15,
+                "remindersEnabled": true, "remindersDigestHour": 19
+            },
+            "endOfDay": { "enabled": false, "proposeCarryOver": true }
+        })
+        .to_string();
+        harness.remote.put_preferences(RemotePreferencesRow {
+            encrypted_payload: encrypted_preferences(&payload, &test_key()),
+            updated_at: T2.to_string(),
+        });
+        let mut binding = harness.binding();
+        binding.preferences_synced_at = Some(T0.to_string());
+        binding.preferences_dirty_at = Some(T1.to_string());
+        let outcome = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.pulled);
+        assert_eq!(outcome.warning, None);
+        let config = svc_config::snapshot(&harness.root).unwrap().config;
+        assert_eq!(config.day_start_hour, 6);
+        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert_eq!(config.appearance.accent_color, "#75bde8");
+        // Sections optionnelles créées par l'application.
+        assert!(config.notifications.day_start.enabled);
+        assert_eq!(config.notifications.day_start.hour, 7);
+        assert!(config.notifications.events.enabled);
+        assert_eq!(config.notifications.events.minutes_before, 15);
+        assert!(config.notifications.reminders.enabled);
+        assert_eq!(config.notifications.reminders.digest_hour, 19);
+        assert!(!config.end_of_day.enabled);
+        assert!(config.end_of_day.propose_carry_over);
+        // Hors sous-ensemble : intact.
+        assert_eq!(config.dashboard.columns, 12);
+        assert_eq!(binding.preferences_synced_at.as_deref(), Some(T2));
+        assert_eq!(binding.preferences_dirty_at, None);
+    }
+
+    #[tokio::test]
+    async fn preferences_dirty_newer_than_server_pushes() {
+        let harness = Harness::new();
+        let snapshot = svc_config::snapshot(&harness.root).unwrap();
+        svc_config::patch(
+            &harness.root,
+            &serde_json::json!({ "appearance": { "theme": "amoled" } }),
+            &snapshot.revision,
+        )
+        .unwrap();
+        harness.remote.put_preferences(RemotePreferencesRow {
+            encrypted_payload: encrypted_preferences("{\"v\":1,\"dayStartHour\":3}", &test_key()),
+            updated_at: T1.to_string(),
+        });
+        let mut binding = harness.binding();
+        binding.preferences_synced_at = Some(T1.to_string());
+        binding.preferences_dirty_at = Some(T2.to_string());
+        let outcome = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.pushed);
+        let row = harness.remote.get_preferences().unwrap();
+        let plaintext =
+            dayali_crypto::decrypt_text(&test_key(), &row.encrypted_payload, aad::PREFERENCES)
+                .unwrap();
+        assert!(plaintext.contains("\"theme\":\"amoled\""));
+        // Le pull n'a pas eu lieu : le réglage local n'est pas écrasé.
+        let config = svc_config::snapshot(&harness.root).unwrap().config;
+        assert_eq!(config.day_start_hour, 4);
+        assert_eq!(binding.preferences_dirty_at, None);
+    }
+
+    #[tokio::test]
+    async fn preferences_nothing_when_server_is_not_newer() {
+        let harness = Harness::new();
+        harness.remote.put_preferences(RemotePreferencesRow {
+            encrypted_payload: encrypted_preferences("{\"v\":1,\"dayStartHour\":3}", &test_key()),
+            updated_at: T1.to_string(),
+        });
+        let mut binding = harness.binding();
+        binding.preferences_synced_at = Some(T1.to_string());
+        let outcome = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, PreferencesOutcome::default());
+        let config = svc_config::snapshot(&harness.root).unwrap().config;
+        assert_eq!(config.day_start_hour, 4);
+    }
+
+    #[tokio::test]
+    async fn preferences_invalid_fields_are_ignored_valid_ones_applied() {
+        let harness = Harness::new();
+        let payload = serde_json::json!({
+            "v": 1,
+            "dayStartHour": 99,
+            "locale": "FR-fr",
+            "weekStartsOn": 3,
+            "champInconnu": true,
+            "appearance": {
+                "theme": "dark",
+                "accentColor": "rouge",
+                "homeImageDim": 2.0,
+                "greetingVariants": false
+            },
+            "notifications": { "eventsMinutesBefore": 999, "remindersDigestHour": 20 },
+            "quotes": { "mode": "bundled-only", "provider": "wikiquote", "refreshHour": 5 }
+        })
+        .to_string();
+        harness.remote.put_preferences(RemotePreferencesRow {
+            encrypted_payload: encrypted_preferences(&payload, &test_key()),
+            updated_at: T2.to_string(),
+        });
+        let mut binding = harness.binding();
+        let outcome = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.pulled);
+        let before = Config::default();
+        let config = svc_config::snapshot(&harness.root).unwrap().config;
+        // Valides appliqués…
+        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert!(!config.appearance.greeting.variants);
+        assert_eq!(config.notifications.reminders.digest_hour, 20);
+        assert_eq!(config.quotes.refresh_hour, 5);
+        // …invalides ignorés, jamais d'écrasement.
+        assert_eq!(config.day_start_hour, before.day_start_hour);
+        assert_eq!(config.locale, before.locale);
+        assert_eq!(config.week_starts_on, before.week_starts_on);
+        assert_eq!(
+            config.appearance.accent_color,
+            before.appearance.accent_color
+        );
+        assert_eq!(
+            config.appearance.home_image.dim,
+            before.appearance.home_image.dim
+        );
+        assert_eq!(
+            config.notifications.events.minutes_before,
+            before.notifications.events.minutes_before
+        );
+        // Invariant croisé : bundled-only force provider none.
+        assert_eq!(config.quotes.mode, QuotesMode::BundledOnly);
+        assert_eq!(config.quotes.api.provider, QuotesProvider::None);
+    }
+
+    #[tokio::test]
+    async fn preferences_future_version_and_unreadable_payload_are_ignored() {
+        for encrypted in [
+            encrypted_preferences("{\"v\":2,\"dayStartHour\":3}", &test_key()),
+            encrypted_preferences("pas du json", &test_key()),
+            encrypted_preferences(
+                "{\"v\":1,\"dayStartHour\":3}",
+                &DataKey::from_bytes([9u8; 32]),
+            ),
+        ] {
+            let harness = Harness::new();
+            harness.remote.put_preferences(RemotePreferencesRow {
+                encrypted_payload: encrypted,
+                updated_at: T2.to_string(),
+            });
+            let mut binding = harness.binding();
+            binding.preferences_dirty_at = Some(T1.to_string());
+            let outcome = sync_preferences(
+                &harness.root,
+                &mut binding,
+                &harness.remote,
+                &test_key(),
+                instant(T2),
+            )
+            .await
+            .unwrap();
+            assert!(!outcome.pulled);
+            assert!(outcome.warning.is_some());
+            let config = svc_config::snapshot(&harness.root).unwrap().config;
+            assert_eq!(config.day_start_hour, Config::default().day_start_hour);
+            // Curseur avancé : pas de relecture en boucle, file soldée
+            // (le serveur était plus récent).
+            assert_eq!(binding.preferences_synced_at.as_deref(), Some(T2));
+            assert_eq!(binding.preferences_dirty_at, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn preferences_network_failure_keeps_the_dirty_queue() {
+        let harness = Harness::new();
+        *harness.remote.preferences_fails.lock().unwrap() = true;
+        let mut binding = harness.binding();
+        binding.preferences_synced_at = Some(T0.to_string());
+        binding.preferences_dirty_at = Some(T1.to_string());
+        let error = sync_preferences(
+            &harness.root,
+            &mut binding,
+            &harness.remote,
+            &test_key(),
+            instant(T2),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Network);
+        assert_eq!(binding.preferences_synced_at.as_deref(), Some(T0));
+        assert_eq!(binding.preferences_dirty_at.as_deref(), Some(T1));
     }
 }

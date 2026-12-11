@@ -5,6 +5,13 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 describe("tauri IPC module reads", () => {
+  it("maps syncPreferencesSync to sync_preferences_sync", async () => {
+    invoke.mockResolvedValue({ linked: false });
+    const result = await tauriIpc.syncPreferencesSync();
+    expect(invoke).toHaveBeenCalledWith("sync_preferences_sync");
+    expect(result).toEqual({ linked: false });
+  });
+
   it("maps calendarList to calendar_list and preserves the envelope", async () => {
     invoke.mockResolvedValue({ items: [], warnings: ["fichier ignoré"] });
     const result = await tauriIpc.calendarList({ from: "2026-11-12", to: "2026-11-12" });

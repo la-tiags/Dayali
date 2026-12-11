@@ -372,6 +372,10 @@ export interface SyncBinding {
   readonly lastPushAt: IsoDateTime | null;
   readonly lastPullAt: IsoDateTime | null;
   readonly knownRemoteIds: readonly string[];
+  /** Préférences synchronisées (§12.13) : updated_at serveur dernière version vue. */
+  readonly preferencesSyncedAt?: IsoDateTime | null;
+  /** Changement local de préférences en attente d'envoi (file hors ligne). */
+  readonly preferencesDirtyAt?: IsoDateTime | null;
   readonly updatedAt: IsoDateTime;
 }
 

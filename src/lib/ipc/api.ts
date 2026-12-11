@@ -213,6 +213,13 @@ export interface IpcApi {
   /** Échange complet : pull puis push des rappels. Refuse si le chiffrement est verrouillé. */
   syncNow(): Promise<SyncReport>;
   /**
+   * Échange des préférences synchronisées (thème, couleur, début de
+   * journée, notifications…), dernier écrivain gagne, payload chiffré.
+   * Non lié ou clé absente de cet appareil : rend le statut sans réseau,
+   * la file locale des changements est conservée pour le prochain échange.
+   */
+  syncPreferencesSync(): Promise<SyncStatus>;
+  /**
    * État du chiffrement E2E sur cet appareil : non configuré (premier
    * appareil), appairage requis, transition legacy, ou prêt. Restaure la
    * clé de l'appareil si elle est présente et cohérente avec les

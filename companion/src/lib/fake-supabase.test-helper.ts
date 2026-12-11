@@ -1,17 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
- * Faux client Supabase en mémoire pour les tests des flux de clés et de
- * l'appairage : reproduit la sémantique PostgREST utilisée (filtres
- * eq/gt/is/not, insert/update/delete avec select, maybeSingle/single,
- * unicité user_keys.user_id et du code d'appairage en attente, trigger
- * updated_at). Aucun réseau, aucune écriture réelle.
+ * Faux client Supabase en mémoire pour les tests des flux de clés, de
+ * l'appairage et des préférences synchronisées : reproduit la sémantique
+ * PostgREST utilisée (filtres eq/gt/is/not, insert/update/upsert/delete
+ * avec select, maybeSingle/single, unicité user_keys.user_id et du code
+ * d'appairage en attente, trigger updated_at). Aucun réseau, aucune
+ * écriture réelle.
  */
 
 export type FakeRow = Record<string, unknown>;
 
 type Filter = ["eq" | "gt" | "is" | "not-is", string, unknown];
-type Operation = "select" | "insert" | "update" | "delete";
+type Operation = "select" | "insert" | "update" | "upsert" | "delete";
 
 interface FakeError {
   message: string;
@@ -101,6 +102,20 @@ class FakeQuery {
       return { data: [row], error: null };
     }
 
+    if (this.operation === "upsert") {
+      // onConflict user_id (user_preferences) : une ligne par utilisateur,
+      // le trigger updated_at réémet l'horodatage à chaque écriture.
+      const payload = this.payload as FakeRow;
+      const existing = rows.find((row) => row.user_id === payload.user_id);
+      if (existing) {
+        Object.assign(existing, payload, { updated_at: nextTimestamp() });
+        return { data: [existing], error: null };
+      }
+      const row: FakeRow = { created_at: nextTimestamp(), ...payload, updated_at: nextTimestamp() };
+      rows.push(row);
+      return { data: [row], error: null };
+    }
+
     if (this.operation === "update") {
       const touched: FakeRow[] = [];
       for (const row of rows) {
@@ -154,6 +169,7 @@ export class FakeSupabase {
       select: () => new FakeQuery(this, table, "select"),
       insert: (payload: FakeRow) => new FakeQuery(this, table, "insert", payload),
       update: (payload: FakeRow) => new FakeQuery(this, table, "update", payload),
+      upsert: (payload: FakeRow) => new FakeQuery(this, table, "upsert", payload),
       delete: () => new FakeQuery(this, table, "delete"),
     }),
   } as unknown as SupabaseClient;

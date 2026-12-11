@@ -107,6 +107,9 @@ export const AAD = {
   wrapRecovery: "dayali-companion:wrap:recovery:v1",
   reminderTitle: "dayali-companion:reminder-title:v1",
   agendaTitle: "dayali-companion:agenda-title:v1",
+  // Préférences synchronisées (payload v1, src/lib/preferences.ts) :
+  // table user_preferences, vecteur companion/test-vectors/preferences-v1.json.
+  preferences: "dayali-companion:preferences:v1",
   // Contrôle local d'intégrité de la clé stockée sur l'appareil
   // (device-key.ts) : jamais stocké côté serveur, hors format e2e-v1.
   deviceUnlockCheck: "dayali-companion:device-unlock-check:v1",

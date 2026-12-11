@@ -713,3 +713,66 @@ describe("app store — rappels", () => {
     expect(reminderListDefs.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe("app store — préférences synchronisées", () => {
+  it("à l'ouverture du vault, échange en arrière-plan puis relit la config", async () => {
+    const base = createMockIpc({ timeZone: PARIS });
+    const syncPreferencesSync = vi.fn(() => base.syncPreferencesSync());
+    const configGet = vi.fn(() => base.configGet());
+    configureIpc({ ...base, syncPreferencesSync, configGet });
+
+    expect(await state().openVault(VAULT)).toBe(true);
+    await vi.waitFor(() => expect(syncPreferencesSync).toHaveBeenCalledTimes(1));
+    // Chargement initial + relecture après l'échange (pull éventuel).
+    await vi.waitFor(() => expect(configGet.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(state().error).toBeNull();
+    expect(state().config).not.toBeNull();
+  });
+
+  it("après patchConfig, échange débouncé à ~1,5 s, erreurs silencieuses", async () => {
+    vi.useFakeTimers();
+    try {
+      const base = createMockIpc({ timeZone: PARIS });
+      const syncPreferencesSync = vi.fn(async () => {
+        throw new IpcError("E_NETWORK", "Hors ligne.");
+      });
+      configureIpc({ ...base, syncPreferencesSync });
+
+      expect(await state().openVault(VAULT)).toBe(true);
+      // Échange de bootstrap (échec silencieux), puis on repart de zéro.
+      await vi.advanceTimersByTimeAsync(0);
+      syncPreferencesSync.mockClear();
+
+      expect(await state().patchConfig({ dayStartHour: 6 })).toBe(true);
+      expect(await state().patchConfig({ dayStartHour: 7 })).toBe(true);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(syncPreferencesSync).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      // Deux patchs rapprochés = un seul échange débouncé.
+      expect(syncPreferencesSync).toHaveBeenCalledTimes(1);
+      expect(state().error).toBeNull();
+      expect(state().config?.dayStartHour).toBe(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("setOpenDashboardOnLaunch programme aussi l'échange", async () => {
+    vi.useFakeTimers();
+    try {
+      const base = createMockIpc({ timeZone: PARIS });
+      const syncPreferencesSync = vi.fn(() => base.syncPreferencesSync());
+      configureIpc({ ...base, syncPreferencesSync });
+
+      expect(await state().openVault(VAULT)).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      syncPreferencesSync.mockClear();
+
+      expect(await state().setOpenDashboardOnLaunch(true)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(syncPreferencesSync).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -47,9 +47,11 @@ import type {
   VaultOpenInput,
 } from "@/lib/ipc/api";
 import { IpcError } from "@/lib/ipc/errors";
+import { applyPreferences, extractPreferences, preferencesSubsetChanged } from "@/lib/preferences";
 import { applyRemindersFilter } from "@/lib/reminders";
 import { localDateInZone, localTimeInZone, parseZonedDateTime, systemTimeZone } from "@/lib/time";
 import { AAD, type DataKeyMaterial, decryptText, encryptText, isEncrypted } from "./crypto";
+import { EMPTY_PREFERENCES_META, type PreferencesSyncMeta, syncPreferences } from "./preferences";
 import { DEFAULT_LIST_ID, validateTitle, webVaultId } from "./reminders";
 
 /**
@@ -65,7 +67,12 @@ import { DEFAULT_LIST_ID, validateTitle, webVaultId } from "./reminders";
  *   qu'après résolution de l'appareil (premier appareil, appairage,
  *   transition ou clé locale).
  * - shims locaux (config, état du jour, photo, synchro) : localStorage par
- *   utilisateur — préférences par appareil, assumé et documenté.
+ *   utilisateur. La config n'est plus « par appareil » pour le
+ *   sous-ensemble synchronisable (thème, couleur, heures, notifications,
+ *   fin de journée, citations — src/lib/preferences.ts) : il est chiffré
+ *   E2E dans `user_preferences` et échangé en dernier-écrivain-gagne par
+ *   `syncPreferencesSync` (preferences.ts). Le reste de la config
+ *   (dashboard, vues…) et l'état du jour restent propres à l'appareil.
  * - agenda, flux ICS, définitions de listes, vault local : pas encore
  *   synchronisés. Lecture vide honnête, écriture refusée explicitement
  *   (`E_UNSUPPORTED`), panneaux masqués côté UI (capacité web) — jamais de
@@ -216,7 +223,9 @@ function supabaseError(action: string, error: { message: string }): IpcError {
   });
 }
 
-export function createWebIpc(options: WebIpcOptions): IpcApi {
+export function createWebIpc(
+  options: WebIpcOptions,
+): IpcApi & { syncPreferencesSync(): Promise<SyncStatus> } {
   const { supabase, userId, dataKey } = options;
   const storage = options.storage ?? defaultStorage();
   const now = options.now ?? (() => new Date());
@@ -260,7 +269,7 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
     }
   }
 
-  // --- Config locale (par appareil, non synchronisée) ----------------------
+  // --- Config locale (sous-ensemble synchronisé, reste par appareil) -------
   function loadConfig(): Config {
     const stored = readJson<Partial<Config>>("config");
     // Défauts bureau sous la config stockée : un champ ajouté plus tard au
@@ -275,6 +284,46 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
   function configSnapshot(): ConfigSnapshot {
     const config = loadConfig();
     return { config, revision: configRevision(config), conflictCopy: null };
+  }
+
+  // --- Méta des préférences synchronisées (par appareil) -------------------
+  // { syncedAt, dirtyAt } sous la clé préfixée « preferences-meta » :
+  // dirtyAt est posé par configPatch quand le sous-ensemble synchronisable
+  // change, soldé par syncPreferencesSync après un push/pull confirmé.
+  function loadPreferencesMeta(): PreferencesSyncMeta {
+    const stored = readJson<Partial<PreferencesSyncMeta>>("preferences-meta");
+    if (!stored) return { ...EMPTY_PREFERENCES_META };
+    const clean = (value: unknown): string | null =>
+      typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null;
+    return {
+      syncedAt: clean(stored?.syncedAt),
+      dirtyAt: clean(stored?.dirtyAt),
+    };
+  }
+
+  function savePreferencesMeta(meta: PreferencesSyncMeta): void {
+    writeJson("preferences-meta", meta);
+  }
+
+  /** Statut de synchro partagé par syncStatus et syncPreferencesSync. */
+  function buildSyncStatus(): SyncStatus {
+    let supabaseHost: string | null = null;
+    try {
+      supabaseHost = options.supabaseUrl ? new URL(options.supabaseUrl).host : null;
+    } catch {
+      supabaseHost = null;
+    }
+    return {
+      linked: true,
+      supabaseHost,
+      sessionPresent: true,
+      // La coquille web ne monte l'UI qu'après résolution de l'appareil.
+      encryptionUnlocked: true,
+      encryptionOnDevice: options.onDevice ?? true,
+      userId,
+      lastSyncedAt,
+      knownRemoteCount: knownRows.size,
+    };
   }
 
   // --- État du jour local ---------------------------------------------------
@@ -485,7 +534,9 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
     }));
   }
 
-  return {
+  // Intersection explicite : même signature que IpcApi (api.ts), pour que
+  // la coquille appelle syncPreferencesSync sans cast.
+  const api: IpcApi & { syncPreferencesSync(): Promise<SyncStatus> } = {
     // --- Vault synthétique : le compte fait office de vault -----------------
     async vaultOpen(_input: VaultOpenInput): Promise<VaultInfo> {
       return vaultInfo();
@@ -509,6 +560,12 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
       }
       const next = deepMerge(current, input.patch);
       writeJson("config", next);
+      // Changement du sous-ensemble synchronisable : marquer dirty pour le
+      // prochain syncPreferencesSync (push LWW). Un patch purement local
+      // (dashboard, vues…) ne salit rien.
+      if (preferencesSubsetChanged(current, next)) {
+        savePreferencesMeta({ ...loadPreferencesMeta(), dirtyAt: now().toISOString() });
+      }
       return configSnapshot();
     },
     async systemAccentColor(): Promise<string | null> {
@@ -837,23 +894,7 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
 
     // --- Synchro : la session web EST la connexion ---------------------------
     async syncStatus(): Promise<SyncStatus> {
-      let supabaseHost: string | null = null;
-      try {
-        supabaseHost = options.supabaseUrl ? new URL(options.supabaseUrl).host : null;
-      } catch {
-        supabaseHost = null;
-      }
-      return {
-        linked: true,
-        supabaseHost,
-        sessionPresent: true,
-        // La coquille web ne monte l'UI qu'après résolution de l'appareil.
-        encryptionUnlocked: true,
-        encryptionOnDevice: options.onDevice ?? true,
-        userId,
-        lastSyncedAt,
-        knownRemoteCount: knownRows.size,
-      };
+      return buildSyncStatus();
     },
     async syncLink(_input: SyncLinkInput): Promise<SyncStatus> {
       throw unsupported("Vous êtes déjà connecté : la liaison de vault se fait au bureau.");
@@ -939,6 +980,44 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
         syncedAt: lastSyncedAt,
       };
     },
+    /**
+     * Échange des préférences synchronisées (LWW, preferences.ts) : pull
+     * appliqué à la config locale stockée, ou push du sous-ensemble
+     * courant chiffré — jamais de clair. Non bloquant : une erreur réseau
+     * ou un payload serveur illisible laisse config et dirty intacts et
+     * renvoie quand même le statut (nouvel essai au prochain échange).
+     */
+    async syncPreferencesSync(): Promise<SyncStatus> {
+      const meta = loadPreferencesMeta();
+      const result = await syncPreferences({
+        supabase,
+        userId,
+        dataKey,
+        meta,
+        localPayload: extractPreferences(loadConfig()),
+      });
+      // Un changement local survenu pendant l'échange (dirtyAt plus récent
+      // que celui de départ) ne doit être ni écrasé par un pull ni soldé
+      // par un push : il repartira au prochain échange.
+      const currentMeta = loadPreferencesMeta();
+      const changedDuring =
+        currentMeta.dirtyAt !== null &&
+        currentMeta.dirtyAt !== meta.dirtyAt &&
+        (result.serverUpdatedAt === null ||
+          Date.parse(currentMeta.dirtyAt) > Date.parse(result.serverUpdatedAt));
+      if (result.action === "pulled" && result.payload && !changedDuring) {
+        writeJson("config", applyPreferences(loadConfig(), result.payload));
+      }
+      if (result.action !== "error") {
+        savePreferencesMeta(
+          changedDuring
+            ? { syncedAt: result.meta.syncedAt, dirtyAt: currentMeta.dirtyAt }
+            : result.meta,
+        );
+        lastSyncedAt = now().toISOString();
+      }
+      return buildSyncStatus();
+    },
 
     // --- Photo d'accueil : pas de proxy Unsplash côté web --------------------
     async homePhotoUnsplash(_input: HomePhotoInput): Promise<HomePhoto | null> {
@@ -952,4 +1031,5 @@ export function createWebIpc(options: WebIpcOptions): IpcApi {
       if (!seen.includes(input.id)) writeJson("seen-photos", [...seen, input.id].slice(-200));
     },
   };
+  return api;
 }

@@ -48,6 +48,26 @@ pub struct SyncBinding {
     pub last_pull_at: Option<String>,
     /// Identifiants de rappels connus à distance au dernier échange.
     pub known_remote_ids: Vec<String>,
+    /// Préférences synchronisées (§12.13) : `updated_at` **serveur** de la
+    /// ligne `user_preferences` au dernier échange réussi (push ou pull),
+    /// `null` si jamais synchronisées. C'est le curseur du dernier
+    /// écrivain gagne, jamais une horloge locale.
+    ///
+    /// `serde(default)` : un `sync.json` écrit avant les préférences
+    /// synchronisées se relit tel quel (`None`), sans bump de
+    /// `schema_version` — l'ajout est purement additif et optionnel, et un
+    /// ancien binaire refusera le fichier (`deny_unknown_fields`) plutôt
+    /// que de l'écraser en silence, ce qui est le comportement voulu.
+    #[serde(default)]
+    pub preferences_synced_at: Option<String>,
+    /// File locale des préférences : instant (horloge locale) du dernier
+    /// changement du sous-ensemble synchronisable pas encore poussé,
+    /// `null` si rien n'attend. Posé par `config_patch` même hors ligne ou
+    /// verrouillé ; effacé après un push/pull réussi couvrant ce
+    /// changement. Comparé au `updated_at` serveur pour arbitrer le
+    /// dernier écrivain gagne.
+    #[serde(default)]
+    pub preferences_dirty_at: Option<String>,
     /// Dernière écriture de ce fichier.
     pub updated_at: String,
 }
@@ -65,6 +85,8 @@ impl SyncBinding {
             last_push_at: None,
             last_pull_at: None,
             known_remote_ids: Vec::new(),
+            preferences_synced_at: None,
+            preferences_dirty_at: None,
             updated_at: at,
         }
     }
@@ -223,6 +245,31 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["supabaseUrl"], serde_json::Value::Null);
         assert_eq!(value["knownRemoteIds"], serde_json::json!([]));
+        assert_eq!(value["preferencesSyncedAt"], serde_json::Value::Null);
+        assert_eq!(value["preferencesDirtyAt"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn binding_written_before_preferences_still_reads() {
+        // `sync.json` d'avant les préférences synchronisées : les deux
+        // champs sont absents, `serde(default)` les relit à `None` sans
+        // bump de schemaVersion.
+        let json = serde_json::json!({
+            "schemaVersion": 1,
+            "linked": true,
+            "supabaseUrl": "https://exemple.supabase.co",
+            "anonKey": "cle-anon",
+            "userId": "0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
+            "vaultId": "0199a1b2-7ff0-7a01-8a01-000000000042",
+            "lastPushAt": null,
+            "lastPullAt": null,
+            "knownRemoteIds": [],
+            "updatedAt": "2026-12-11T08:00:00.000Z"
+        });
+        let binding: SyncBinding = serde_json::from_value(json).unwrap();
+        assert_eq!(binding.preferences_synced_at, None);
+        assert_eq!(binding.preferences_dirty_at, None);
+        assert!(binding.is_active());
     }
 
     #[test]

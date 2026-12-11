@@ -387,6 +387,54 @@ function snapshotFields(snapshot: ConfigSnapshot): SnapshotFields {
 }
 
 /**
+ * Préférences synchronisées (§12.13) : après un changement de configuration
+ * (ou à l'ouverture du vault), un échange best effort part en arrière-plan.
+ * Aveugle et débouncé : c'est le côté Rust/web qui sait si le
+ * sous-ensemble synchronisable a changé (file dirty) et qui arbitre le
+ * dernier écrivain gagne ; ici, toute erreur est ignorée en silence — la
+ * file locale conserve le changement pour le prochain échange. Après
+ * l'échange, la configuration est relue (un pull a pu l'appliquer) sans
+ * passer par `reloadConfig`, qui afficherait `busy`/une erreur pour une
+ * opération d'arrière-plan.
+ */
+let preferencesSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function syncPreferencesBestEffort(): Promise<void> {
+  const api = getIpc();
+  // Mocks partiels des tests existants : la méthode peut être absente.
+  if (typeof api.syncPreferencesSync !== "function") return;
+  const vaultRoot = useAppStore.getState().vault?.root;
+  if (!vaultRoot) return;
+  try {
+    await api.syncPreferencesSync();
+  } catch {
+    return;
+  }
+  if (useAppStore.getState().vault?.root !== vaultRoot) return;
+  try {
+    const snapshot = await api.configGet();
+    if (useAppStore.getState().vault?.root !== vaultRoot) return;
+    useAppStore.setState(snapshotFields(snapshot));
+  } catch {
+    // Relecture impossible : la configuration affichée reste la dernière
+    // connue, le prochain chargement la rafraîchira.
+  }
+}
+
+function schedulePreferencesSync(): void {
+  if (preferencesSyncTimer !== null) clearTimeout(preferencesSyncTimer);
+  preferencesSyncTimer = setTimeout(() => {
+    preferencesSyncTimer = null;
+    void syncPreferencesBestEffort();
+  }, 1500);
+}
+
+function cancelPreferencesSync(): void {
+  if (preferencesSyncTimer !== null) clearTimeout(preferencesSyncTimer);
+  preferencesSyncTimer = null;
+}
+
+/**
  * Charge la session d'un vault déjà ouvert ou fraîchement créé.
  * Une erreur conserve le vault éventuellement déjà ouvert et reste affichée.
  */
@@ -418,6 +466,9 @@ async function loadOpenedVault(
       reminders: { items: [], lists: [], refs: {}, status: "idle", error: null },
       remindersFilter: null,
     });
+    // Bootstrap : adopter/pousser les préférences du compte en arrière-plan,
+    // sans retarder l'ouverture du vault (réseau possiblement lent/absent).
+    void syncPreferencesBestEffort();
     return true;
   } catch (error) {
     // On conserve le vault éventuellement déjà ouvert : une ouverture ratée ne
@@ -466,6 +517,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   async closeVault() {
+    cancelPreferencesSync();
     const api = getIpc();
     try {
       if (get().vault) await api.vaultClose();
@@ -521,6 +573,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         expectedRevision: configRevision,
       });
       set({ ...snapshotFields(snapshot), busy: false });
+      schedulePreferencesSync();
       return true;
     } catch (error) {
       // `E_PRECONDITION_FAILED` : aucune écriture, aucune reprise automatique.
@@ -540,6 +593,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         expectedRevision: configRevision,
       });
       set({ ...snapshotFields(snapshot), busy: false });
+      schedulePreferencesSync();
       return true;
     } catch (error) {
       set({ busy: false, error: normalizeIpcError(error) });
@@ -1002,5 +1056,6 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
 /** Réinitialisation entre deux tests (les actions du store sont conservées). */
 export function resetAppStore(): void {
+  cancelPreferencesSync();
   useAppStore.setState(createInitialData());
 }

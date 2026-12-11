@@ -49,6 +49,10 @@ pub mod aad {
     pub const WRAP_RECOVERY: &str = "dayali-companion:wrap:recovery:v1";
     pub const REMINDER_TITLE: &str = "dayali-companion:reminder-title:v1";
     pub const AGENDA_TITLE: &str = "dayali-companion:agenda-title:v1";
+    /// Payload de préférences synchronisées (`user_preferences`, JSON `v: 1`,
+    /// docs/DAYALI-COMPAGNON.md §12.13). Une ligne par compte, dernier
+    /// écrivain gagne côté serveur.
+    pub const PREFERENCES: &str = "dayali-companion:preferences:v1";
 }
 
 const FORMAT_PREFIX: &str = "e1.";
@@ -753,5 +757,130 @@ mod tests {
             unwrap_with_passphrase(&record, "phrase"),
             Err(CryptoError::InvalidParams(_))
         ));
+    }
+
+    /// Vecteur inter-langages des préférences synchronisées
+    /// (`companion/test-vectors/preferences-v1.json`, §12.13) : la
+    /// sérialisation du payload (ordre des champs figé, `homeImageDim`
+    /// sérialisé `0.35`) chiffrée sous l'AAD préférences doit reproduire le
+    /// chiffré attendu à l'octet près, et le déchiffrement doit rendre le
+    /// JSON exact. La struct locale miroir le payload du bureau
+    /// (`services::sync::PreferencesPayload`) sans coupler la crate au
+    /// modèle de configuration.
+    #[test]
+    fn preferences_vector_is_reproduced_byte_exact() {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Payload {
+            v: u32,
+            day_start_hour: u32,
+            open_dashboard_on_launch: bool,
+            locale: &'static str,
+            week_starts_on: u32,
+            appearance: Appearance,
+            notifications: Notifications,
+            end_of_day: EndOfDay,
+            quotes: Quotes,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Appearance {
+            theme: &'static str,
+            accent_color: &'static str,
+            home_image_mode: &'static str,
+            home_image_query: Option<&'static str>,
+            home_image_dim: f64,
+            greeting_variants: bool,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Notifications {
+            late_night_enabled: bool,
+            late_night_after_hour: u32,
+            due_reminders_enabled: bool,
+            day_start_enabled: bool,
+            day_start_hour: u32,
+            events_enabled: bool,
+            events_minutes_before: u32,
+            reminders_enabled: bool,
+            reminders_digest_hour: u32,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct EndOfDay {
+            enabled: bool,
+            propose_carry_over: bool,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Quotes {
+            mode: &'static str,
+            provider: &'static str,
+            refresh_hour: u32,
+            include_custom: bool,
+        }
+
+        let payload = Payload {
+            v: 1,
+            day_start_hour: 5,
+            open_dashboard_on_launch: true,
+            locale: "fr-FR",
+            week_starts_on: 1,
+            appearance: Appearance {
+                theme: "dark",
+                accent_color: "#75bde8",
+                home_image_mode: "bundled",
+                home_image_query: None,
+                home_image_dim: 0.35,
+                greeting_variants: true,
+            },
+            notifications: Notifications {
+                late_night_enabled: true,
+                late_night_after_hour: 23,
+                due_reminders_enabled: true,
+                day_start_enabled: false,
+                day_start_hour: 8,
+                events_enabled: true,
+                events_minutes_before: 10,
+                reminders_enabled: false,
+                reminders_digest_hour: 18,
+            },
+            end_of_day: EndOfDay {
+                enabled: true,
+                propose_carry_over: false,
+            },
+            quotes: Quotes {
+                mode: "bundled-only",
+                provider: "none",
+                refresh_hour: 4,
+                include_custom: true,
+            },
+        };
+        let plaintext = serde_json::to_string(&payload).unwrap();
+        assert_eq!(
+            plaintext,
+            "{\"v\":1,\"dayStartHour\":5,\"openDashboardOnLaunch\":true,\"locale\":\"fr-FR\",\"weekStartsOn\":1,\"appearance\":{\"theme\":\"dark\",\"accentColor\":\"#75bde8\",\"homeImageMode\":\"bundled\",\"homeImageQuery\":null,\"homeImageDim\":0.35,\"greetingVariants\":true},\"notifications\":{\"lateNightEnabled\":true,\"lateNightAfterHour\":23,\"dueRemindersEnabled\":true,\"dayStartEnabled\":false,\"dayStartHour\":8,\"eventsEnabled\":true,\"eventsMinutesBefore\":10,\"remindersEnabled\":false,\"remindersDigestHour\":18},\"endOfDay\":{\"enabled\":true,\"proposeCarryOver\":false},\"quotes\":{\"mode\":\"bundled-only\",\"provider\":\"none\",\"refreshHour\":4,\"includeCustom\":true}}"
+        );
+
+        let mut key_bytes = [0u8; 32];
+        for (index, byte) in key_bytes.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        let key = DataKey::from_bytes(key_bytes);
+        let iv = [
+            0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b,
+        ];
+        let expected = "e1.UFFSU1RVVldYWVpb6QVAVt5hlcQ410Q2uYDxoatAiJkAS68OBuaQvp4E9Ac5jeW8GULc2iW7kPC26tvtpVkDfAY_PgL8p4hhjfMm9EJHmsir3zUGR5KPXOonODf0svElzscqTpELPaR_Yu1oxMF4-CHehU1yQ1zQUERqP5Q7MzjlLGcwgaK6PsL7_vXsg6Q8N2oObKnmPGzurXU7QzJnz0it6BAdntHYjNQZkr9XiiWipPtc5FdzAAELvLU6D7zESY4OrL_kunlGaN49_6rCmLqmK4nbVNc6xx0_YKfafkxz95katAdxIEWtU-g94pLapy5YuoS56cEhh4aIk0JCigSjCP7yWYG4ot8Q1LA2yaLZoWUIBaSwKv8JR3diB9Dz3BWDjckHB9iUKE0NTfoirTXsN1C3Ab3j083YelRCld6TRdPs49VVl8ejZJN_hKNoChfBvgF6l2eQe7nNobcFPacszwYORgZRPO7atzH82C8TeRSZ_ecYtv76RhYUGyA8QdN5IVYcJl0lkj7H4lJ0DMfFlPmiT6QtzsdQbwadBleKA1AyKX-GfIHehpdVD4VgfxrD6vmO-jpRD9J23IC1Ieh212wLbRmjh-Hgcp4tXRzg87QC52oTr6xsDFIzsYz7xyXgCI8OojQQ3UTdvEDzMnLZSJOI7KrMIRCgxuDzQu92-mLNN0yLjJlZO0xErX3dAA0Ffi-WXnAKT5Cg2u-D_OFOkqmjXTknwp5Uv2hG0rQmgvshemSXDCMdLshAIpG6xj4PqleJ3OZuSWNtxPKyTrqSBX1BcJTFhOKnwcC5-vwgcb3Zrrzu_Mr9h1eTpyQixBmJn22_Usk";
+        let stored = encrypt_text_with_iv(&key, &plaintext, aad::PREFERENCES, iv).unwrap();
+        assert_eq!(stored, expected);
+        assert_eq!(
+            decrypt_text(&key, expected, aad::PREFERENCES).unwrap(),
+            plaintext
+        );
+        // L'AAD sépare les usages : ce chiffré n'est pas un titre.
+        assert_eq!(
+            decrypt_text(&key, expected, aad::REMINDER_TITLE).unwrap_err(),
+            CryptoError::WrongSecret
+        );
     }
 }

@@ -375,3 +375,14 @@ describe("mock IPC — reminderReport, actions et réconciliation", () => {
     expect(res.dueDate).toBe("2026-10-27");
   });
 });
+
+describe("mock IPC — préférences synchronisées", () => {
+  it("rend le statut sans réseau, non lié comme lié", async () => {
+    const ipc = createMockIpc({ timeZone: PARIS });
+    await expect(ipc.syncPreferencesSync()).rejects.toThrow();
+    await ipc.vaultOpen({ path: "/Users/mock/Documents/Dayali" });
+    const status = await ipc.syncPreferencesSync();
+    expect(status.linked).toBe(false);
+    expect(status.sessionPresent).toBe(false);
+  });
+});

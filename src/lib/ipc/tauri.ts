@@ -163,6 +163,8 @@ export const tauriIpc: IpcApi = {
 
   syncNow: () => invoke<SyncReport>("sync_now"),
 
+  syncPreferencesSync: () => invoke<SyncStatus>("sync_preferences_sync"),
+
   syncEncryptionStatus: () => invoke<SyncEncryptionStatus>("sync_encryption_status"),
 
   syncSetupEncryption: () => invoke<SyncEncryptionSetup>("sync_setup_encryption"),

@@ -145,6 +145,7 @@ pub fn run() {
             commands::sync::sync_link,
             commands::sync::sync_unlink,
             commands::sync::sync_now,
+            commands::sync::sync_preferences_sync,
             commands::sync::sync_encryption_status,
             commands::sync::sync_setup_encryption,
             commands::sync::sync_pairing_start,

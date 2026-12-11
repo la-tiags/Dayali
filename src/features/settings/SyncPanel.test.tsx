@@ -73,6 +73,7 @@ describe("SyncPanel", () => {
     setup();
 
     expect(await screen.findByText(/Aucune synchronisation pour l'instant/)).toBeInTheDocument();
+    expect(screen.queryByText(/préférences.*suivent aussi/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lier le vault" })).toBeDisabled();
 
     await user.type(screen.getByLabelText("URL du projet Supabase"), PROJECT_URL);
@@ -202,6 +203,43 @@ describe("SyncPanel", () => {
     });
   });
 
+  it("nouvel appareil : image QR affichée pour le scan par téléphone, repli code conservé", async () => {
+    const user = userEvent.setup();
+    setup({
+      syncEncryption: { recoveryPhrase: RECOVERY_PHRASE },
+      syncPairingAutoApprove: false,
+    });
+    await linkVault(user);
+    await screen.findByText(/pas sur cet appareil/);
+
+    await user.click(screen.getByRole("button", { name: "Appairer cet appareil" }));
+    // Image QR générée localement depuis la chaîne d'appairage, avec texte
+    // alternatif ; code, empreinte et chaîne copiable restent en repli.
+    const qr = await screen.findByRole("img", {
+      name: "QR code d'appairage à scanner avec un appareil déjà déverrouillé",
+    });
+    expect(qr.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(screen.getByText("7K3M-9QX2")).toBeInTheDocument();
+    expect(screen.getByText(/D4C3-6F11/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Chaîne QR/)).toHaveValue(
+      "dayali-pair:v1:mock-pairing-session:7K3M9QX2:mock-public-key",
+    );
+
+    // Annuler retire l'image ; relancer l'appairage la régénère.
+    await user.click(screen.getByRole("button", { name: "Annuler l'appairage" }));
+    expect(
+      screen.queryByRole("img", {
+        name: "QR code d'appairage à scanner avec un appareil déjà déverrouillé",
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Appairer cet appareil" }));
+    expect(
+      await screen.findByRole("img", {
+        name: "QR code d'appairage à scanner avec un appareil déjà déverrouillé",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("nouvel appareil : récupération par phrase de secours, puis proposition de régénération", async () => {
     const user = userEvent.setup();
     const ipc = setup({ syncEncryption: { recoveryPhrase: RECOVERY_PHRASE } });
@@ -295,6 +333,7 @@ describe("SyncPanel", () => {
     });
     await linkVault(user);
     expect(await screen.findByText(/Chiffrement prêt/)).toBeInTheDocument();
+    expect(screen.getByText(/préférences.*suivent aussi/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Ajouter un appareil" }));
     await user.type(screen.getByLabelText("Code d'appairage ou chaîne QR"), "abcd-efgh");

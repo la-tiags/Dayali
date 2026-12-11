@@ -1131,6 +1131,15 @@ export function createMockIpc(options: MockIpcOptions = {}): MockIpc {
       };
     },
 
+    async syncPreferencesSync(): Promise<SyncStatus> {
+      requireVault();
+      // Sans réseau, rien à pousser ni à tirer : comme Rust hors ligne ou
+      // non lié, le statut est rendu tel quel et la file locale éventuelle
+      // est conservée (le mock ne simule pas de ligne distante).
+      restoreEncryptionFromDevice();
+      return syncStatusOf();
+    },
+
     async syncEncryptionStatus(): Promise<SyncEncryptionStatus> {
       requireSyncSession();
       restoreEncryptionFromDevice();

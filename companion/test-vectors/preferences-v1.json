@@ -1,0 +1,54 @@
+{
+  "description": "Vecteur de test déterministe des préférences synchronisées DayaliCompagnon, payload v1. Données de test publiques et fixes — aucune vraie clé. Toute implémentation (PWA TypeScript/WebCrypto, bureau) doit reproduire la sortie à l'octet près. Généré par companion/scripts/generate-preferences-vectors.mjs (implémentation indépendante, node:crypto).",
+  "format": {
+    "payload": "JSON v:1, ordre de champs fixe : v, dayStartHour, openDashboardOnLaunch, locale, weekStartsOn, appearance{theme, accentColor, homeImageMode, homeImageQuery, homeImageDim, greetingVariants}, notifications{lateNightEnabled, lateNightAfterHour, dueRemindersEnabled, dayStartEnabled, dayStartHour, eventsEnabled, eventsMinutesBefore, remindersEnabled, remindersDigestHour}, endOfDay{enabled, proposeCarryOver}, quotes{mode, provider, refreshHour, includeCustom}",
+    "encryption": "e1. + base64url(iv 12 octets || ciphertext || étiquette GCM 16 octets), AES-256-GCM, clair = JSON UTF-8 du payload, AAD = UTF-8(\"dayali-companion:preferences:v1\")",
+    "table": "user_preferences (user_id, encrypted_payload, updated_at)"
+  },
+  "inputs": {
+    "dataKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "ivHex": "505152535455565758595a5b",
+    "aad": "dayali-companion:preferences:v1",
+    "payload": {
+      "v": 1,
+      "dayStartHour": 5,
+      "openDashboardOnLaunch": true,
+      "locale": "fr-FR",
+      "weekStartsOn": 1,
+      "appearance": {
+        "theme": "dark",
+        "accentColor": "#75bde8",
+        "homeImageMode": "bundled",
+        "homeImageQuery": null,
+        "homeImageDim": 0.35,
+        "greetingVariants": true
+      },
+      "notifications": {
+        "lateNightEnabled": true,
+        "lateNightAfterHour": 23,
+        "dueRemindersEnabled": true,
+        "dayStartEnabled": false,
+        "dayStartHour": 8,
+        "eventsEnabled": true,
+        "eventsMinutesBefore": 10,
+        "remindersEnabled": false,
+        "remindersDigestHour": 18
+      },
+      "endOfDay": {
+        "enabled": true,
+        "proposeCarryOver": false
+      },
+      "quotes": {
+        "mode": "bundled-only",
+        "provider": "none",
+        "refreshHour": 4,
+        "includeCustom": true
+      }
+    },
+    "payloadJson": "{\"v\":1,\"dayStartHour\":5,\"openDashboardOnLaunch\":true,\"locale\":\"fr-FR\",\"weekStartsOn\":1,\"appearance\":{\"theme\":\"dark\",\"accentColor\":\"#75bde8\",\"homeImageMode\":\"bundled\",\"homeImageQuery\":null,\"homeImageDim\":0.35,\"greetingVariants\":true},\"notifications\":{\"lateNightEnabled\":true,\"lateNightAfterHour\":23,\"dueRemindersEnabled\":true,\"dayStartEnabled\":false,\"dayStartHour\":8,\"eventsEnabled\":true,\"eventsMinutesBefore\":10,\"remindersEnabled\":false,\"remindersDigestHour\":18},\"endOfDay\":{\"enabled\":true,\"proposeCarryOver\":false},\"quotes\":{\"mode\":\"bundled-only\",\"provider\":\"none\",\"refreshHour\":4,\"includeCustom\":true}}",
+    "payloadUtf8Bytes": 604
+  },
+  "expected": {
+    "encrypted": "e1.UFFSU1RVVldYWVpb6QVAVt5hlcQ410Q2uYDxoatAiJkAS68OBuaQvp4E9Ac5jeW8GULc2iW7kPC26tvtpVkDfAY_PgL8p4hhjfMm9EJHmsir3zUGR5KPXOonODf0svElzscqTpELPaR_Yu1oxMF4-CHehU1yQ1zQUERqP5Q7MzjlLGcwgaK6PsL7_vXsg6Q8N2oObKnmPGzurXU7QzJnz0it6BAdntHYjNQZkr9XiiWipPtc5FdzAAELvLU6D7zESY4OrL_kunlGaN49_6rCmLqmK4nbVNc6xx0_YKfafkxz95katAdxIEWtU-g94pLapy5YuoS56cEhh4aIk0JCigSjCP7yWYG4ot8Q1LA2yaLZoWUIBaSwKv8JR3diB9Dz3BWDjckHB9iUKE0NTfoirTXsN1C3Ab3j083YelRCld6TRdPs49VVl8ejZJN_hKNoChfBvgF6l2eQe7nNobcFPacszwYORgZRPO7atzH82C8TeRSZ_ecYtv76RhYUGyA8QdN5IVYcJl0lkj7H4lJ0DMfFlPmiT6QtzsdQbwadBleKA1AyKX-GfIHehpdVD4VgfxrD6vmO-jpRD9J23IC1Ieh212wLbRmjh-Hgcp4tXRzg87QC52oTr6xsDFIzsYz7xyXgCI8OojQQ3UTdvEDzMnLZSJOI7KrMIRCgxuDzQu92-mLNN0yLjJlZO0xErX3dAA0Ffi-WXnAKT5Cg2u-D_OFOkqmjXTknwp5Uv2hG0rQmgvshemSXDCMdLshAIpG6xj4PqleJ3OZuSWNtxPKyTrqSBX1BcJTFhOKnwcC5-vwgcb3Zrrzu_Mr9h1eTpyQixBmJn22_Usk"
+  }
+}

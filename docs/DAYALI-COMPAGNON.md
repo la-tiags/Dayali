@@ -8,7 +8,9 @@ synchro chiffré, refus d'échange verrouillé. **Modèle de clés refondu le
 2026-12-11** (§12.12) : phrase de passe supprimée, appairage d'appareil
 QR/code, phrase de secours en filet ; migration 0003 **appliquée et
 vérifiée le 2026-12-11** avec l'accord de Tiago (matrice 32/32, voir
-§12.12). **Le gel peut être levé** en
+§12.12). **Préférences synchronisées décidées le 2026-12-11** (§12.13) :
+migration 0004 **appliquée et vérifiée le 2026-12-11** avec l'accord
+de Tiago (matrice 25/25, voir §12.13). **Le gel peut être levé** en
 suivant la procédure §12.12 — mais il reste en vigueur tant que Tiago n'a
 pas fait les vérifications de cette procédure (suite Rust complète sur son
 Mac, test réel avec un compte jetable, puis seulement liaison du vrai
@@ -1186,11 +1188,16 @@ pour l'instant.
 - **Approbation** : web = scan caméra (`BarcodeDetector` si disponible,
   sinon `jsqr` sur flux vidéo, sinon saisie du code ou collage de la
   chaîne QR) ; bureau = saisie du code ou collage de la chaîne QR (pas
-  de scan webcam Tauri, pas d'image QR générée côté bureau : code +
-  empreinte + chaîne copiable). Nouvelles dépendances companion,
-  épinglées exactes, validées par Tiago le 2026-12-11 : `qrcode` 1.5.4
-  (génération), `jsqr` 1.4.0 (scan de repli), `@types/qrcode` 1.5.5
-  (dev) — chargées en chunks paresseux, seulement à l'appairage.
+  de scan webcam Tauri). Côté demande, le bureau génère aussi l'image
+  QR de sa session d'appairage (décision de Tiago le 2026-12-11 :
+  compte créé sur téléphone puis ajout du Mac, le téléphone scanne
+  l'écran du bureau ; mêmes paramètres que le companion, code +
+  empreinte + chaîne copiable conservés en repli). Dépendances QR
+  épinglées exactes, validées par Tiago le 2026-12-11 : companion
+  `qrcode` 1.5.4 (génération), `jsqr` 1.4.0 (scan de repli),
+  `@types/qrcode` 1.5.5 (dev) ; bureau racine `qrcode` 1.5.4 +
+  `@types/qrcode` 1.5.5 (dev) — chargées en chunks paresseux,
+  seulement à l'appairage.
 - **Récupération** : nouvel appareil sans approbateur → 12 mots →
   déballage de l'enveloppe secours → stockage local. Mauvaise phrase =
   erreur explicite. Après récupération, régénération d'une nouvelle
@@ -1252,13 +1259,16 @@ pour l'instant.
    modification web → resynchro bureau, appairage refusé/expiré,
    récupération par 12 mots sur un navigateur vierge, retrait
    d'appareil, transition d'un compte legacy de test. Nettoyer ensuite.
-4. Vérifications avant invitation (§12.9 étape 4 inchangée : Site URL,
+4. ~~Préférences synchronisées (§12.13) : appliquer la migration 0004,
+   matrice de vérification~~ **fait le 2026-12-11** (25/25, voir
+   §12.13).
+5. Vérifications avant invitation (§12.9 étape 4 inchangée : Site URL,
    Confirm email, SMTP, hCaptcha seulement avec widget, advisors,
    tables sans résidus).
-5. Lier le vrai vault, transition du compte de Tiago (phrase de passe
+6. Lier le vrai vault, transition du compte de Tiago (phrase de passe
    une dernière fois), phrase de secours sur papier, synchroniser,
    vérifier `e1.…` + lecture PWA.
-6. Inviter seulement après, avec l'avertissement : perte de tous les
+7. Inviter seulement après, avec l'avertissement : perte de tous les
    appareils + phrase de secours = copie synchronisée illisible.
 
 **Vérification (2026-12-11, local, rien poussé ni écrit dans
@@ -1274,3 +1284,89 @@ inchangés + pairing), fmt/clippy workspace propres. Non prouvé ici :
 suite Rust complète (libs Tauri absentes), migration 0003 contre le vrai
 projet, scan caméra et IndexedDB/trousseau réels, interop appairage
 bureau↔web de bout en bout.
+
+### 12.13 Préférences synchronisées (2026-12-11)
+
+**Décision de Tiago (2026-12-11)** : les préférences utilisateur suivent
+le compte d'un appareil à l'autre (bureau ↔ PWA), chiffrées de bout en
+bout comme le reste — le serveur ne voit aucun réglage en clair, et le
+mot de passe du compte seul ne donne toujours accès à rien (§12.12).
+
+**Table et format.** Migration
+`supabase/migrations/0004_preferences.sql` — table `user_preferences`,
+**une ligne par compte** (`user_id` clé primaire et FK vers `auth.users`,
+`ON DELETE CASCADE`), un unique `encrypted_payload` au format `e1.`
+(AES-256-GCM sous la clé de données, AAD
+`dayali-companion:preferences:v1`), contrainte de format
+`^e1\.[A-Za-z0-9_-]+$` et longueur ≤ 16 384 caractères (le JSON clair
+fait ~600 octets en pratique, la borne est une marge anti-abus).
+`created_at`/`updated_at` posés par le serveur, trigger
+`dayali_touch_updated_at()` existant, RLS lignes propres identique à
+0001–0003 (4 politiques `TO authenticated`, prédicat
+`(select auth.uid()) = user_id`, UPDATE USING + WITH CHECK, aucune
+SECURITY DEFINER ni vue). Vecteurs inter-langages
+`companion/test-vectors/preferences-v1.json` (clé `000102…1f`, IV
+`505152535455565758595a5b`, AAD ci-dessus), à reproduire à l'octet près
+par la PWA et par Rust comme e2e-v1 et pairing-v1.
+
+**Payload JSON versionné (`v: 1`), chiffré côté client.** Champs
+retenus — préférences utilisateur scalaires uniquement :
+
+- `dayStartHour`, `openDashboardOnLaunch`, `locale`, `weekStartsOn` ;
+- `appearance` : `theme`, `accentColor`, `homeImageMode`,
+  `homeImageQuery`, `homeImageDim`, `greetingVariants` ;
+- `notifications` : `lateNightEnabled`, `lateNightAfterHour`,
+  `dueRemindersEnabled`, `dayStartEnabled`, `dayStartHour`,
+  `eventsEnabled`, `eventsMinutesBefore`, `remindersEnabled`,
+  `remindersDigestHour` ;
+- `endOfDay` : `enabled`, `proposeCarryOver` ;
+- `quotes` : `mode`, `provider`, `refreshHour`, `includeCustom`.
+
+**Exclus, avec raisons** (ne pas les rajouter sans redécider) :
+
+- widgets/vues du dashboard et `rowHeight` : déjà partagés entre bureaux
+  via le `config.json` du vault, références à des entités non
+  synchronisées, payload lourd — **le dashboard n'est donc pas
+  synchronisé** par ce mécanisme ;
+- `versioning` et `limits` : politique du vault, pas préférence de
+  compte ;
+- section `sync` de `config.json` : décorative et propre à la machine ;
+- `quotes.pinnedIds` : référence du contenu du vault, non synchronisé ;
+- `homeImage.showCredit` : littéral `true` obligatoire, rien à régler ;
+- état machine/local : dernier démarrage, chemin du vault, liaison,
+  session ;
+- permission de notification réelle : propre à l'appareil (accordée par
+  l'OS/le navigateur) — seule l'**intention** (`notifications.*Enabled`)
+  est synchronisée, chaque appareil demande sa permission localement.
+
+**Conflits, amorçage, hors ligne.**
+
+- **Dernier écrivain gagne** : un payload entier remplace l'autre,
+  arbitré par `updated_at` **serveur** (jamais l'horloge du client),
+  sans fusion champ à champ. Deux appareils modifiant des réglages
+  différents quasi simultanément : la dernière écriture arrivée gagne
+  en bloc — compromis assumé pour des réglages rarement touchés.
+- **Amorçage** : si aucune ligne n'existe pour le compte, le premier
+  appareil déverrouillé dépose ses préférences locales ; les autres
+  appareils adoptent ensuite la ligne distante.
+- **Hors ligne ou verrouillé** : les changements attendent dans une file
+  locale « dirty » et partent au prochain déverrouillage/connexion ;
+  jamais de clair, ni dans la file ni sur le réseau. Un payload distant
+  illisible ou d'une version inconnue est refusé sans écraser les
+  préférences locales.
+
+**Limites honnêtes.**
+
+- Migration 0004 **appliquée le 2026-12-11 avec l'accord de Tiago**
+  (enregistrée `20261211160408`, succès au premier essai) et vérifiée
+  le même jour : matrice
+  `supabase/verification/0004_preferences_verification.md` **25/25**
+  (deux utilisateurs jetables, vrais JWT REST, isolation RLS, upsert,
+  contraintes format/longueur, nettoyage complet prouvé, compte réel
+  intact). Advisors : aucune alerte nouvelle, seul le WARN
+  préexistant `auth_leaked_password_protection`.
+- Le dashboard (widgets, vues, `rowHeight`) n'est pas synchronisé : il
+  continue de vivre dans le `config.json` du vault, partagé entre
+  bureaux seulement.
+- RLS et les contraintes bornent qui écrit et la forme du payload, pas
+  son contenu : la validation du JSON déchiffré est une règle client.

@@ -21,6 +21,10 @@
 //!   restauration automatique au prochain statut/synchronisation).
 //!   La clé est toujours stockée dans le trousseau système, entrée séparée
 //!   liée au couple vault + compte, jamais sur disque hors trousseau.
+//! - `sync_preferences_sync` : échange des préférences synchronisées
+//!   (§12.13, dernier écrivain gagne). Non lié ou clé absente : statut
+//!   rendu sans réseau, file locale conservée. `sync_now` l'appelle aussi
+//!   en best effort après l'échange des rappels.
 //! - `sync_now` : échange complet (pull puis push, voir `services::sync`).
 //!   **Refuse si la clé est absente de cet appareil**, avant tout appel
 //!   réseau : aucun titre ne part en clair, jamais. Avant l'échange,
@@ -117,26 +121,35 @@ fn forget_device_keys(state: &AppState, binding: Option<&SyncBinding>) -> Result
     state.clear_pending_pairing()
 }
 
+/// Statut courant de la liaison, clé de l'appareil restaurée au passage
+/// (redéverrouillage automatique après un verrouillage de confidentialité).
+fn current_status(
+    state: &AppState,
+    binding: Option<&SyncBinding>,
+) -> Result<SyncStatus, DayaliError> {
+    let session = match binding {
+        Some(binding) if binding.linked => KeyringSessionStore.load(&binding.vault_id)?,
+        _ => None,
+    };
+    let (encryption_unlocked, encryption_on_device) = match binding {
+        Some(binding) if binding.linked => restore_device_key(state, binding, session.as_ref())?,
+        _ => (false, false),
+    };
+    Ok(svc_sync::status_of(
+        binding,
+        session.is_some(),
+        encryption_unlocked,
+        encryption_on_device,
+    ))
+}
+
 /// État de la liaison pour l'UI. Restaure la clé de l'appareil au passage
 /// (redéverrouillage automatique après un verrouillage de confidentialité).
 #[tauri::command(async)]
 pub fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> {
     let (root, _) = super::vault_ids(&state)?;
     let binding = svc_sync::read_binding(&root)?;
-    let session = match &binding {
-        Some(binding) if binding.linked => KeyringSessionStore.load(&binding.vault_id)?,
-        _ => None,
-    };
-    let (encryption_unlocked, encryption_on_device) = match &binding {
-        Some(binding) if binding.linked => restore_device_key(&state, binding, session.as_ref())?,
-        _ => (false, false),
-    };
-    Ok(svc_sync::status_of(
-        binding.as_ref(),
-        session.is_some(),
-        encryption_unlocked,
-        encryption_on_device,
-    ))
+    current_status(&state, binding.as_ref())
 }
 
 /// Liaison active du vault ouvert, ou erreur explicite.
@@ -648,6 +661,17 @@ pub async fn sync_link(
             .as_ref()
             .map(|b| b.known_remote_ids.clone())
             .unwrap_or_default(),
+        // Curseurs des préférences : conservés seulement pour le même
+        // compte — ils décrivent la ligne `user_preferences` de ce compte,
+        // les réutiliser pour un autre arbitrerait contre la mauvaise ligne.
+        preferences_synced_at: existing
+            .as_ref()
+            .filter(|b| b.user_id.as_deref() == Some(tokens.user_id.as_str()))
+            .and_then(|b| b.preferences_synced_at.clone()),
+        preferences_dirty_at: existing
+            .as_ref()
+            .filter(|b| b.user_id.as_deref() == Some(tokens.user_id.as_str()))
+            .and_then(|b| b.preferences_dirty_at.clone()),
         updated_at: String::new(),
     };
     // La session est écrite au trousseau avant la liaison : si l'écriture
@@ -746,7 +770,7 @@ pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, DayaliEr
         ));
     };
     let expected = svc_sync::binding_hash(&root)?;
-    let report = svc_sync::sync_once(
+    let mut report = svc_sync::sync_once(
         &root,
         &machine_id,
         time_zone,
@@ -756,6 +780,71 @@ pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, DayaliEr
         Utc::now(),
     )
     .await?;
+    // Préférences synchronisées en best effort : un échec (réseau, ligne
+    // illisible…) ne fait pas échouer l'échange des rappels déjà réussi,
+    // il est signalé en avertissement et la file dirty est conservée pour
+    // le prochain échange.
+    match svc_sync::sync_preferences(&root, &mut binding, &remote, &key, Utc::now()).await {
+        Ok(outcome) => {
+            if let Some(warning) = outcome.warning {
+                report.warnings.push(warning);
+            }
+        }
+        Err(error) => {
+            report.warnings.push(format!(
+                "Préférences non synchronisées (elles partiront au prochain échange) : {}",
+                error.message
+            ));
+        }
+    }
     svc_sync::write_binding(&root, &binding, expected.as_deref(), Utc::now())?;
     Ok(report)
+}
+
+/// Échange des préférences synchronisées (§12.13), seul : dernier
+/// écrivain gagne entre le sous-ensemble local de `config.json` et la
+/// ligne chiffrée `user_preferences` du compte.
+///
+/// Non lié, session absente ou clé absente de cet appareil : le statut est
+/// rendu **sans aucun appel réseau** et la file locale
+/// (`preferencesDirtyAt`) est conservée telle quelle — les préférences
+/// partiront au prochain déverrouillage/connexion, jamais en clair. Une
+/// erreur réseau pendant l'échange est rendue proprement, file conservée
+/// (la liaison n'est réécrite qu'après un échange réussi, avec sa
+/// précondition par hash).
+#[tauri::command(async)]
+pub async fn sync_preferences_sync(state: State<'_, AppState>) -> Result<SyncStatus, DayaliError> {
+    let (root, _) = super::vault_ids(&state)?;
+    let Some(mut binding) = svc_sync::read_binding(&root)? else {
+        return current_status(&state, None);
+    };
+    if !binding.is_active() {
+        return current_status(&state, Some(&binding));
+    }
+    let user_id = binding.user_id.clone().unwrap_or_default();
+    // Restauration automatique locale ; sans session du bon compte ou sans
+    // clé sur cet appareil, statut rendu sans réseau.
+    let session = KeyringSessionStore.load(&binding.vault_id)?;
+    if session
+        .as_ref()
+        .is_none_or(|tokens| tokens.user_id != user_id)
+    {
+        return current_status(&state, Some(&binding));
+    }
+    restore_device_key(&state, &binding, session.as_ref())?;
+    if state.encryption_key(&binding.vault_id, &user_id)?.is_none() {
+        return current_status(&state, Some(&binding));
+    }
+    let remote = authenticated_remote(&binding).await?;
+    // Empreinte des enveloppes revérifiée avant tout échange de contenu,
+    // comme `sync_now` : clé périmée = invalidation explicite, pas
+    // d'échange avec une mauvaise clé.
+    let (_status, _) = validated_encryption_state(&state, &binding, &remote).await?;
+    let Some(key) = state.encryption_key(&binding.vault_id, &user_id)? else {
+        return current_status(&state, Some(&binding));
+    };
+    let expected = svc_sync::binding_hash(&root)?;
+    svc_sync::sync_preferences(&root, &mut binding, &remote, &key, Utc::now()).await?;
+    svc_sync::write_binding(&root, &binding, expected.as_deref(), Utc::now())?;
+    current_status(&state, Some(&binding))
 }

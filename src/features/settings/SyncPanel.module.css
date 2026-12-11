@@ -97,3 +97,15 @@
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
+
+/* Image QR d'appairage : fond blanc et zone de silence pour le scan par
+   caméra de téléphone, comme l'écran d'appairage du companion. */
+.pairingQr {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}

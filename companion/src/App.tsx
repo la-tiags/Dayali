@@ -59,7 +59,10 @@ function userIdOf(state: AppState): string | null {
  * Au démontage (verrouillage, retrait, déconnexion), l'IPC est retiré, la
  * capacité web éteinte et le store bureau vidé : aucun rappel déchiffré ne
  * survit. La clé locale, elle, ne survit qu'au verrouillage de
- * confidentialité — retrait et déconnexion la suppriment.
+ * confidentialité — retrait et déconnexion la suppriment. Avant le
+ * montage de l'UI bureau, un échange des préférences synchronisées est
+ * tenté (gate borné par timeout) pour appliquer thème et couleur
+ * immédiatement.
  */
 function UnlockedShell({
   client,
@@ -88,24 +91,49 @@ function UnlockedShell({
 }) {
   // Configuré avant le premier rendu de l'UI bureau, dont le bootstrap
   // appelle getIpc() dès le montage.
-  useState(() => {
-    configureIpc(
-      createWebIpc({
-        supabase: client,
-        userId,
-        dataKey,
-        onDevice: storedOnDevice,
-        legacyEnvelope,
-        encryptionWarning: warning,
-        ...(supabaseUrl ? { supabaseUrl } : {}),
-      }),
-    );
+  const [ipc] = useState(() => {
+    const created = createWebIpc({
+      supabase: client,
+      userId,
+      dataKey,
+      onDevice: storedOnDevice,
+      legacyEnvelope,
+      encryptionWarning: warning,
+      ...(supabaseUrl ? { supabaseUrl } : {}),
+    });
+    configureIpc(created);
     setWebShell(true);
     // Les actions de session vivent dans les Réglages de l'UI partagée
     // (section Session) plutôt que dans une barre flottante de la coquille.
     setWebShellActions({ onLock, onSignOut, onRemoveDevice, onApprovePairing });
-    return null;
+    return created;
   });
+  // Préférences synchronisées : tenter le pull LWW avant de monter l'UI
+  // bureau, pour appliquer thème/couleur immédiatement, sans rechargement.
+  // Échec, hors ligne ou lenteur = on continue sans bloquer (timeout) ;
+  // l'échange en arrière-plan finira ou sera retenté au prochain lancement.
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const preferencesStartedRef = useRef(false);
+  useEffect(() => {
+    if (preferencesStartedRef.current) return;
+    preferencesStartedRef.current = true;
+    let cancelled = false;
+    const timeout = new Promise<void>((resolve) => {
+      setTimeout(resolve, 4000);
+    });
+    void Promise.race([
+      ipc.syncPreferencesSync().then(
+        () => undefined,
+        () => undefined,
+      ),
+      timeout,
+    ]).then(() => {
+      if (!cancelled) setPreferencesReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ipc]);
   useEffect(
     () => () => {
       configureIpc(null);
@@ -118,7 +146,7 @@ function UnlockedShell({
   return (
     <>
       {children}
-      <DesktopApp />
+      {preferencesReady ? <DesktopApp /> : <p className="loading-state">Chargement…</p>}
     </>
   );
 }

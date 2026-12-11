@@ -87,6 +87,10 @@ export function SyncPanel() {
   // Appairage de cet appareil (nouvel appareil).
   const [pairing, setPairing] = useState<SyncPairingStart | null>(null);
   const [pairingExpired, setPairingExpired] = useState(false);
+  // Image QR de la chaîne d'appairage, générée localement (chunk paresseux)
+  // pour qu'un téléphone déjà déverrouillé scanne l'écran du bureau.
+  const [pairingQrDataUrl, setPairingQrDataUrl] = useState<string | null>(null);
+  const [pairingQrFailed, setPairingQrFailed] = useState(false);
   // Approbation d'un autre appareil depuis celui-ci.
   const [showApprove, setShowApprove] = useState(false);
   const [approveInput, setApproveInput] = useState("");
@@ -189,6 +193,31 @@ export function SyncPanel() {
       clearInterval(timer);
     };
   }, [pairing, pairingExpired, load]);
+
+  // Image QR de la session en cours : régénérée à chaque nouveau code,
+  // effacée dès que la session change pour ne jamais montrer un QR périmé.
+  // Mêmes paramètres que l'écran d'appairage du companion.
+  const pairingQrPayload = pairing && !pairingExpired ? pairing.qrPayload : null;
+  useEffect(() => {
+    setPairingQrDataUrl(null);
+    setPairingQrFailed(false);
+    if (!pairingQrPayload) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        // Chargé à la demande : inutile dans le bundle initial.
+        const { default: QRCode } = await import("qrcode");
+        const dataUrl = await QRCode.toDataURL(pairingQrPayload, { width: 264, margin: 2 });
+        if (!cancelled) setPairingQrDataUrl(dataUrl);
+      } catch {
+        // QR illisible à générer : le code court reste utilisable.
+        if (!cancelled) setPairingQrFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pairingQrPayload]);
 
   const canLink =
     supabaseUrl.trim() !== "" &&
@@ -589,9 +618,22 @@ export function SyncPanel() {
                 <>
                   <p className={styles.muted} role="status">
                     En attente d'approbation… Sur votre appareil déjà déverrouillé, ouvrez Réglages
-                    → Synchronisation → « Ajouter un appareil » et saisissez ce code, avant{" "}
-                    {formatTime(pairing.expiresAt)} :
+                    → Synchronisation → « Ajouter un appareil », puis scannez ce QR ou saisissez ce
+                    code, avant {formatTime(pairing.expiresAt)} :
                   </p>
+                  {pairingQrDataUrl ? (
+                    <img
+                      className={styles.pairingQr}
+                      src={pairingQrDataUrl}
+                      alt="QR code d'appairage à scanner avec un appareil déjà déverrouillé"
+                      width={264}
+                      height={264}
+                    />
+                  ) : pairingQrFailed ? (
+                    <p className={styles.muted}>
+                      QR indisponible : saisissez le code ci-dessous sur l'autre appareil.
+                    </p>
+                  ) : null}
                   <p className={styles.recoveryPhrase}>{pairing.code}</p>
                   <p className={styles.muted}>
                     Empreinte à vérifier des deux côtés : <strong>{pairing.fingerprint}</strong>
@@ -696,6 +738,10 @@ export function SyncPanel() {
               <p className={styles.muted} role="status">
                 Chiffrement prêt : la clé est sur cet appareil, les titres partent chiffrés, seuls
                 vous pouvez les lire.
+              </p>
+              <p className={styles.muted}>
+                Vos préférences (thème, couleur, début de journée, notifications…) suivent aussi
+                votre compte, chiffrées de la même façon.
               </p>
 
               {encryption?.legacyPassphraseEnvelope && (
