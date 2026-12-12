@@ -4325,6 +4325,7 @@ mod tests {
         let file_ref = svc_reminders::get_file_ref(&h.root, REMINDER_ID).unwrap();
         let mut local = svc_reminders::read_reminder(&h.root, REMINDER_ID).unwrap();
         local.status = ReminderStatus::Done;
+        local.completed_at = Some("2026-10-27T11:00:00.000Z".to_string());
         svc_reminders::save(
             &h.root,
             local,
